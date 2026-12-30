@@ -1,10 +1,11 @@
 import { Address, Cell, Dictionary } from '@ton/core';
 
+import type { FetchDemand } from '../../../util/fetchDemand';
 import type { ApiNetwork } from '../../types';
 
 import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { logDebugError } from '../../../util/logs';
-import withCacheAsync from '../../../util/withCacheAsync';
+import { withFetchDemandCacheAsync } from '../../../util/withCacheAsync';
 import { getTonClient } from './util/tonCore';
 import { getContractInfo } from './wallet';
 
@@ -56,8 +57,8 @@ const MEASURED_CONFIG_HASHES: Record<number, string> = {
 };
 
 // Share concurrent batch requests without retaining a stale network configuration
-const checkMeasuredConfig = withCacheAsync(async () => {
-  const { config } = await getTonClient('mainnet').callRpc('getConfigAll', {});
+const checkMeasuredConfig = withFetchDemandCacheAsync(async (demand) => {
+  const { config } = await getTonClient('mainnet', demand).callRpc('getConfigAll', {});
   const params = Dictionary.loadDirect(
     Dictionary.Keys.Int(32), Dictionary.Values.Cell(), Cell.fromBase64(config.bytes),
   );
@@ -73,11 +74,12 @@ export async function getKnownTransferAmount(
   kind: 'jetton' | 'nft',
   fallback: bigint,
   signal?: AbortSignal,
+  demand?: FetchDemand,
 ): Promise<bigint> {
   if (network !== 'mainnet' || Address.parse(address).workChain !== 0) return fallback;
 
   try {
-    const { isInitialized, codeHash } = await getContractInfo(network, address, signal);
+    const { isInitialized, codeHash } = await getContractInfo(network, address, signal, demand);
     if (!isInitialized || !codeHash) return fallback;
 
     // Full-code deployment has different forwarding costs and no library precompile discount
@@ -87,7 +89,7 @@ export async function getKnownTransferAmount(
       ? JETTON_TRANSFER_AMOUNTS[rawCodeHash]
       : NFT_CODE_HASHES.has(codeHash) ? KNOWN_NFT_TRANSFER_AMOUNT : undefined;
     if (amount === undefined || amount >= fallback) return fallback;
-    if (!await raceWithAbortSignal(checkMeasuredConfig, signal)) return fallback;
+    if (!await raceWithAbortSignal(() => checkMeasuredConfig(demand), signal)) return fallback;
 
     return amount;
   } catch (err) {

@@ -24,33 +24,43 @@ public struct CompactLineChartMarker {
     /// Unix seconds, as the points
     public let timestamp: TimeInterval
     public let value: Double
-    public let image: UIImage
     public let color: UIColor
     public let details: CompactLineChartMarkerDetails?
 
-    public init(timestamp: TimeInterval, value: Double, image: UIImage, color: UIColor,
-                details: CompactLineChartMarkerDetails? = nil) {
+    public init(timestamp: TimeInterval, value: Double, color: UIColor, details: CompactLineChartMarkerDetails? = nil) {
         self.timestamp = timestamp
         self.value = value
-        self.image = image
         self.color = color
         self.details = details
     }
 }
 
-/// A row of the popup that a touch next to the marker opens
-public struct CompactLineChartMarkerDetails {
-    /// Heads the popup when the marker is alone in it, and stands under `title` otherwise
-    public let time: String
+/// What a touch next to the marker tells about it
+public struct CompactLineChartMarkerDetails: Equatable {
+    /// Unix seconds
+    public let timestamp: TimeInterval
     public let title: String
     public let value: String
     public let valueColor: UIColor
 
-    public init(time: String, title: String, value: String, valueColor: UIColor) {
-        self.time = time
+    public init(timestamp: TimeInterval, title: String, value: String, valueColor: UIColor) {
+        self.timestamp = timestamp
         self.title = title
         self.value = value
         self.valueColor = valueColor
+    }
+}
+
+/// The dot or the numbered cluster next to the touched point
+public struct CompactLineChartMarkerSelection: Equatable {
+    /// The newest first
+    public let details: [CompactLineChartMarkerDetails]
+    /// Where the grown dot or cluster is drawn, in the coordinates of the chart's `mainView`
+    public let frame: CGRect
+
+    public init(details: [CompactLineChartMarkerDetails], frame: CGRect) {
+        self.details = details
+        self.frame = frame
     }
 }
 
@@ -268,9 +278,34 @@ private final class CompactLineAnnotationRenderer: BaseChartRenderer {
         let pinnedDirection: PinnedDirection?
     }
 
-    private static let markerRadius: CGFloat = 8
-    private static let markerRingWidth: CGFloat = 2
-    private static let markerGlyphSize: CGFloat = 13
+    private struct Growth {
+        let start: CGFloat
+        let end: CGFloat
+    }
+
+    /// Markers too close to stand apart, at the place of the middle one. A lone marker is a cluster of its own.
+    struct Cluster {
+        /// Oldest first
+        var markers: [CompactLineChartMarker]
+        var center: CGPoint
+        /// Where the oldest and the newest of the markers stand
+        var span: ClosedRange<CGFloat>
+
+        /// The place of a marker is on the line, which a place between two markers can miss
+        var middle: CompactLineChartMarker { markers[markers.count / 2] }
+    }
+
+    // A lone marker is a dot, and a cluster is a larger one with the number of its markers. The selected one grows.
+    private static let dotSize: CGFloat = 8
+    private static let dotGrowth: CGFloat = 0.375
+    private static let clusterSize: CGFloat = 18
+    private static let clusterGrowth: CGFloat = 0.2
+    private static let clusterPadding: CGFloat = 4
+    private static let clusterFont = UIFont.systemFont(ofSize: 11, weight: .bold)
+    private static let maxClusterCount = 99
+    private static let ringWidth: CGFloat = 2
+    private static let dimmedMarkerAlpha: CGFloat = 0.35
+    private static let growthDuration: TimeInterval = 0.2
     private static let labelHeight: CGFloat = 16
     private static let labelSpacing: CGFloat = 18
     private static let labelInset: CGFloat = 16
@@ -291,9 +326,14 @@ private final class CompactLineAnnotationRenderer: BaseChartRenderer {
     var backgroundColor: UIColor = .systemBackground {
         didSet { setNeedsDisplay() }
     }
-    var dimmedAlpha: CGFloat = 0.25 {
+    /// The color of a cluster whose markers differ in theirs
+    var mixedColor: UIColor = .systemBlue {
         didSet { setNeedsDisplay() }
     }
+    private var grownTimestamp: TimeInterval?
+    /// Where the growth of the clusters that are not at rest starts and ends, by the time of the middle marker
+    private var growths: [TimeInterval: Growth] = [:]
+    private lazy var growthAnimator = AnimationController<CGFloat>(current: 1, refreshClosure: refreshClosure)
 
     init(layer: Layer) {
         self.layer = layer
@@ -396,33 +436,118 @@ private final class CompactLineAnnotationRenderer: BaseChartRenderer {
         }
     }
 
-    private func renderMarkers(context: CGContext, bounds: CGRect, chartFrame: CGRect, chartAlpha: CGFloat) {
-        let ringRadius = Self.markerRadius + Self.markerRingWidth
+    /// The clusters as they stand now, the oldest first
+    func clusters(chartFrame: CGRect) -> [Cluster] {
+        var clusters: [Cluster] = []
         for marker in markers {
-            let x = CGFloat(marker.timestamp)
-            var center = transform(toChartCoordinate: CGPoint(x: x, y: CGFloat(marker.value)), chartFrame: chartFrame)
-            center.x = min(max(center.x, bounds.minX + ringRadius), bounds.maxX - ringRadius)
-            let isDimmed = selectedX.map { x > $0 } ?? false
-            context.setAlpha(isDimmed ? chartAlpha * dimmedAlpha : chartAlpha)
+            let position = self.position(of: marker, chartFrame: chartFrame)
+            if var last = clusters.last, position.x - last.center.x < Self.clusterSize {
+                last.markers.append(marker)
+                last.center = self.position(of: last.middle, chartFrame: chartFrame)
+                last.span = last.span.lowerBound...max(last.span.lowerBound, position.x)
+                clusters[clusters.count - 1] = last
+            } else {
+                clusters.append(Cluster(markers: [marker], center: position, span: position.x...position.x))
+            }
+        }
+        return clusters
+    }
 
+    private func position(of marker: CompactLineChartMarker, chartFrame: CGRect) -> CGPoint {
+        transform(toChartCoordinate: CGPoint(x: CGFloat(marker.timestamp), y: CGFloat(marker.value)), chartFrame: chartFrame)
+    }
+
+    private func renderMarkers(context: CGContext, bounds: CGRect, chartFrame: CGRect, chartAlpha: CGFloat) {
+        let clusters = self.clusters(chartFrame: chartFrame)
+        // The grown one lies over those next to it
+        let ordered = clusters.filter { growth(of: $0) == 0 } + clusters.filter { growth(of: $0) > 0 }
+        for cluster in ordered {
+            let growth = growth(of: cluster)
+            let rect = self.rect(of: cluster, growth: growth, bounds: bounds)
+
+            // The ring parts the marker from the line, also while the marker is dimmed
+            context.setAlpha(chartAlpha)
             backgroundColor.setFill()
-            context.fillEllipse(in: CGRect(x: center.x - ringRadius, y: center.y - ringRadius,
-                                           width: ringRadius * 2, height: ringRadius * 2))
-            marker.color.setFill()
-            context.fillEllipse(in: CGRect(x: center.x - Self.markerRadius, y: center.y - Self.markerRadius,
-                                           width: Self.markerRadius * 2, height: Self.markerRadius * 2))
+            UIBezierPath(
+                roundedRect: rect.insetBy(dx: -Self.ringWidth, dy: -Self.ringWidth),
+                cornerRadius: rect.height / 2 + Self.ringWidth
+            ).fill()
+            let isDimmed = selectedX.map { CGFloat(cluster.middle.timestamp) > $0 } ?? false
+            context.setAlpha(isDimmed ? chartAlpha * Self.dimmedMarkerAlpha : chartAlpha)
+            color(of: cluster).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2).fill()
+            guard let text = countText(of: cluster, growth: growth) else { continue }
 
-            let imageSize = marker.image.size
-            let scale = Self.markerGlyphSize / max(imageSize.width, imageSize.height, 1)
-            let glyphSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-            marker.image.withTintColor(.white, renderingMode: .alwaysOriginal).draw(in: CGRect(
-                x: center.x - glyphSize.width / 2,
-                y: center.y - glyphSize.height / 2,
-                width: glyphSize.width,
-                height: glyphSize.height
-            ))
+            context.setAlpha(chartAlpha)
+            let textSize = text.size()
+            text.draw(at: CGPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
         }
         context.setAlpha(chartAlpha)
+    }
+
+    /// Where a cluster and its ring are drawn once it has grown
+    func grownFrame(of cluster: Cluster, bounds: CGRect) -> CGRect {
+        rect(of: cluster, growth: 1, bounds: bounds).insetBy(dx: -Self.ringWidth, dy: -Self.ringWidth)
+    }
+
+    /// Where a cluster is drawn without its ring, inside the chart's sides
+    private func rect(of cluster: Cluster, growth: CGFloat, bounds: CGRect) -> CGRect {
+        let scale = scale(of: cluster, growth: growth)
+        let height = (cluster.markers.count == 1 ? Self.dotSize : Self.clusterSize) * scale
+        let textWidth = countText(of: cluster, growth: growth).map { $0.size().width + 2 * Self.clusterPadding * scale } ?? 0
+        let width = max(height, textWidth)
+        let sideInset = width / 2 + Self.ringWidth
+        let centerX = min(max(cluster.center.x, bounds.minX + sideInset), bounds.maxX - sideInset)
+        return CGRect(x: centerX - width / 2, y: cluster.center.y - height / 2, width: width, height: height)
+    }
+
+    private func scale(of cluster: Cluster, growth: CGFloat) -> CGFloat {
+        1 + (cluster.markers.count == 1 ? Self.dotGrowth : Self.clusterGrowth) * growth
+    }
+
+    /// A lone marker has no number
+    private func countText(of cluster: Cluster, growth: CGFloat) -> NSAttributedString? {
+        let count = cluster.markers.count
+        guard count > 1 else { return nil }
+        return NSAttributedString(
+            string: count > Self.maxClusterCount ? "\(Self.maxClusterCount)+" : "\(count)",
+            attributes: [
+                .font: Self.clusterFont.withSize(Self.clusterFont.pointSize * scale(of: cluster, growth: growth)),
+                .foregroundColor: UIColor.white,
+            ]
+        )
+    }
+
+    private func color(of cluster: Cluster) -> UIColor {
+        // Dynamic colors are equal only once they are resolved
+        let colors = Set(cluster.markers.map { $0.color.resolvedColor(with: .current) })
+        return colors.count == 1 ? cluster.middle.color : mixedColor
+    }
+
+    /// Grows the cluster whose middle marker is at `timestamp` and shrinks the one that was grown
+    func growCluster(at timestamp: TimeInterval?) {
+        guard timestamp != grownTimestamp else { return }
+        var newGrowths: [TimeInterval: Growth] = [:]
+        if let grownTimestamp {
+            newGrowths[grownTimestamp] = Growth(start: growth(at: grownTimestamp), end: 0)
+        }
+        if let timestamp {
+            newGrowths[timestamp] = Growth(start: growth(at: timestamp), end: 1)
+        }
+        growths = newGrowths
+        grownTimestamp = timestamp
+        growthAnimator.set(current: 0)
+        growthAnimator.animate(to: 1, duration: Self.growthDuration)
+    }
+
+    /// How far a cluster has grown, from 0 at rest to 1 while it is selected
+    private func growth(of cluster: Cluster) -> CGFloat {
+        growth(at: cluster.middle.timestamp)
+    }
+
+    private func growth(at timestamp: TimeInterval) -> CGFloat {
+        guard let growth = growths[timestamp] else { return 0 }
+        return growth.start + (growth.end - growth.start) * growthAnimator.current
     }
 }
 
@@ -433,6 +558,8 @@ public final class CompactLineChart {
     public let rangeView = CompactLineChartRangeView()
 
     public var selectionDidChange: ((CompactLineChartSelection?) -> Void)?
+    /// The markers with details next to the selected point, nil when there are none
+    public var markerSelectionDidChange: ((CompactLineChartMarkerSelection?) -> Void)?
     public var rangeDidChange: ((ClosedRange<CGFloat>) -> Void)?
     /// Each frame of a morph: the time window the line is shown in, and how far the morph has eased from 0 to 1.
     /// It ends with the new series' window at 1, unless another morph takes over from the current frame.
@@ -454,11 +581,15 @@ public final class CompactLineChart {
     private var visibleIndices: ClosedRange<Int> = 0...0
     private var selectedIndex: Int?
     private var isShowingDetails = false
+    private var markerSelection: CompactLineChartMarkerSelection? {
+        didSet {
+            if markerSelection != oldValue { markerSelectionDidChange?(markerSelection) }
+        }
+    }
     private var style: CompactLineChartStyle?
     private var dimmedBefore: TimeInterval?
     private let dimmedAlpha: CGFloat = 0.4
     private static let markerHitRadius: CGFloat = 10
-    private static let maxDetailedMarkers = 3
     private var morph: TimeframeMorph?
     private var morphDisplayLink: CADisplayLink?
     private var morphStartTime: CFTimeInterval = 0
@@ -570,6 +701,7 @@ public final class CompactLineChart {
             selectionRenderer.coordinate = nil
             selectedIndex = nil
             isShowingDetails = false
+            showDetails(of: nil)
             return
         }
 
@@ -618,8 +750,7 @@ public final class CompactLineChart {
             applyMorph(morph, time: CGFloat(max(0, min(1, (CACurrentMediaTime() - morphStartTime) / morph.duration))))
         }
         if isShowingDetails, let selectedIndex, points.indices.contains(selectedIndex) {
-            let point = points[selectedIndex]
-            showDetails(of: self.markers(near: point), at: point)
+            showDetails(of: cluster(near: points[selectedIndex]))
         }
     }
 
@@ -648,7 +779,7 @@ public final class CompactLineChart {
         selectionRenderer.color = resolvedLineColor
         selectionRenderer.backgroundColor = resolvedBackgroundColor
         annotationRenderer.backgroundColor = resolvedBackgroundColor
-        annotationRenderer.dimmedAlpha = style.lineAlphaAfterSelection
+        annotationRenderer.mixedColor = resolvedLineColor
 
         if !points.isEmpty {
             let mainLines = makeLines(visibleIndices.map { points[$0] }, color: resolvedLineColor)
@@ -676,8 +807,6 @@ public final class CompactLineChart {
             rangeCropImage: style.rangeCropImage
         )
         rangeView.rangeView.apply(theme: theme, strings: .defaultStrings, animated: false)
-        mainView.chartView.loadDetailsViewIfNeeded()
-        mainView.chartView.apply(theme: theme, strings: .defaultStrings, animated: false)
     }
 
     private func setRange(_ range: ClosedRange<CGFloat>, animated: Bool, updateRangeView: Bool) {
@@ -722,59 +851,40 @@ public final class CompactLineChart {
         selectedIndex = index
         isShowingDetails = notifies
         let point = points[index]
-        let detailedMarkers = notifies ? markers(near: point) : []
+        let cluster = notifies ? self.cluster(near: point) : nil
         selectionRenderer.color = isDimmed(point) ? resolvedLineColor.withAlphaComponent(dimmedAlpha) : resolvedLineColor
         mainRenderer.selectedX = point.timestamp
-        annotationRenderer.selectedX = CGFloat(max(point.timestamp, detailedMarkers.map(\.timestamp).max() ?? point.timestamp))
+        annotationRenderer.selectedX = CGFloat(max(point.timestamp, cluster?.middle.timestamp ?? point.timestamp))
         selectionRenderer.coordinate = CGPoint(x: point.timestamp, y: point.value)
-        showDetails(of: detailedMarkers, at: point)
+        showDetails(of: cluster)
         if notifies {
             selectionDidChange?(CompactLineChartSelection(point: point, index: index))
         }
     }
 
-    private func markers(near point: CompactLineChartPoint) -> [CompactLineChartMarker] {
-        guard mainRenderer.horizontalRange.current.distance > 0 else { return [] }
+    /// The nearest of the clusters whose markers stand next to `point`
+    private func cluster(near point: CompactLineChartPoint) -> CompactLineAnnotationRenderer.Cluster? {
+        guard mainRenderer.horizontalRange.current.distance > 0 else { return nil }
         let chartFrame = mainView.chartView.chartFrame
         let pointX = mainRenderer.transform(toChartCoordinateHorizontal: CGFloat(point.timestamp), chartFrame: chartFrame)
         let radius = max(Self.markerHitRadius, chartFrame.width / CGFloat(max(1, visibleIndices.count - 1)) / 2)
-        func distance(_ marker: CompactLineChartMarker) -> CGFloat {
-            abs(mainRenderer.transform(toChartCoordinateHorizontal: CGFloat(marker.timestamp), chartFrame: chartFrame) - pointX)
-        }
-        return annotationRenderer.markers.enumerated()
-            .filter { $0.element.details != nil && distance($0.element) <= radius }
-            .sorted { lhs, rhs in
-                let lhsDistance = distance(lhs.element), rhsDistance = distance(rhs.element)
-                return lhsDistance == rhsDistance ? lhs.offset > rhs.offset : lhsDistance < rhsDistance
+        return annotationRenderer.clusters(chartFrame: chartFrame)
+            .filter { cluster in
+                cluster.markers.contains { $0.details != nil }
+                    && pointX >= cluster.span.lowerBound - radius && pointX <= cluster.span.upperBound + radius
             }
-            .map(\.element)
+            .min { abs($0.center.x - pointX) < abs($1.center.x - pointX) }
     }
 
-    private func showDetails(of markers: [CompactLineChartMarker], at point: CompactLineChartPoint) {
-        let chartView = mainView.chartView
-        let shownDetails = markers.prefix(Self.maxDetailedMarkers).sorted { $0.timestamp > $1.timestamp }.compactMap(\.details)
-        guard let newest = shownDetails.first else {
-            chartView.setDetailsChartVisible(false, animated: true)
-            return
+    private func showDetails(of cluster: CompactLineAnnotationRenderer.Cluster?) {
+        annotationRenderer.growCluster(at: cluster?.middle.timestamp)
+        // The place is the cluster's, so a popup by it holds still while the finger moves over the points next to it
+        markerSelection = cluster.map { cluster in
+            CompactLineChartMarkerSelection(
+                details: cluster.markers.compactMap(\.details).reversed(),
+                frame: annotationRenderer.grownFrame(of: cluster, bounds: mainView.bounds)
+            )
         }
-        let isSingle = shownDetails.count == 1
-        var rows = shownDetails.enumerated().map { index, details in
-            ChartDetailsViewModel.Value(id: "\(index)", prefix: nil, title: details.title, value: details.value,
-                                        color: details.valueColor, visible: true,
-                                        subtitle: isSingle ? nil : details.time)
-        }
-        if markers.count > shownDetails.count {
-            rows.append(.init(id: "more", prefix: nil, title: "+\(markers.count - shownDetails.count)", value: "",
-                              color: .clear, visible: true))
-        }
-        chartView.setDetailsViewModel(viewModel: ChartDetailsViewModel(
-            title: isSingle ? newest.time : "", showArrow: false, showPrefixes: false, isLoading: false,
-            values: rows, totalValue: nil, tapAction: nil, hideAction: nil
-        ), animated: false)
-        chartView.detailsViewPosition = mainRenderer.transform(
-            toChartCoordinateHorizontal: CGFloat(point.timestamp), chartFrame: chartView.chartFrame
-        )
-        chartView.setDetailsChartVisible(true, animated: true)
     }
 
     private func finishSelection() {
@@ -804,8 +914,8 @@ public final class CompactLineChart {
             .filter { (lowerBound...upperBound).contains($0.timestamp) }
             .sorted { $0.timestamp < $1.timestamp }
             .map {
-                CompactLineChartMarker(timestamp: min($0.timestamp, lastTimestamp), value: $0.value, image: $0.image,
-                                       color: $0.color, details: $0.details)
+                CompactLineChartMarker(timestamp: min($0.timestamp, lastTimestamp), value: $0.value, color: $0.color,
+                                       details: $0.details)
             }
     }
 

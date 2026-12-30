@@ -24,6 +24,7 @@ import { INITIAL_STATE } from '../../global/initialState';
 import { buildPerpsMarketFixture } from '../../../tests/helpers/perpsMarket';
 import { callApi } from '../../api';
 import { processDeeplink, processSelfDeeplink } from './index';
+import { matchTokenActionPath } from './tokenAction';
 
 jest.mock('../../global', () => ({
   addActionHandler: jest.fn(),
@@ -88,6 +89,21 @@ beforeEach(() => {
 });
 
 describe('token action links', () => {
+  it.each(['send', 'receive', 'fund', 'buy', 'sell', 'swap', 'stake', 'long', 'short'])(
+    'recognizes both %s routes before Explorer starts the wallet',
+    (action) => {
+      expect(matchTokenActionPath(`/${action}/ton%3Ausdt`)?.action).toBe(action);
+      expect(matchTokenActionPath(`/token/gram/${action}`)?.action).toBe(action);
+    },
+  );
+
+  it.each([
+    '/token/gram', '/token/ton:native', `/token/ton/${TON_ADDRESS}`, '/tx/ton/hash', '/tx/ton/buy',
+    '/buy', '/swap', '/token/usdt/transfer', '/transfer/usdt', '/buy/usdt/extra',
+  ])('leaves %s to the usual Explorer handling', (path) => {
+    expect(matchTokenActionPath(path)).toBeUndefined();
+  });
+
   it.each([
     ['send', 'startTransfer', { tokenId: 'ton:native', shouldRequireFreshAuth: true }],
     ['receive', 'openReceiveModal', { chain: 'ton' }],

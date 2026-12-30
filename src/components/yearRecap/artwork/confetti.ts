@@ -13,6 +13,11 @@ import { SURFACES } from '../glass/surfaces';
 /** What is under a place of the ground: its height, something that confetti cannot lie on, or nothing */
 export type ConfettiFloor = number | 'blocked' | undefined;
 
+interface ConfettiParts {
+  scrap: GlassMesh;
+  curl: GlassMesh;
+}
+
 interface Piece {
   mesh: GlassMesh;
   tint: GlassTint;
@@ -90,11 +95,7 @@ const CURL_RADIUS = 0.17;
 const CURL_TURNS = 1.6;
 const THICKNESS = 0.024;
 
-/**
- * Scraps of paper and foil that tumble down from above all the time. Those of the first seconds stay where they land.
- * `getFloor` is what a place of the ground, x and z, has under it.
- */
-export function createConfetti(getFloor: (place: Vec2) => ConfettiFloor) {
+export function makeConfettiParts(): ConfettiParts {
   const scrap = createSheet({ rows: 8, sides: 12, thickness: THICKNESS }, (across, along) => (
     [SCRAP_HALF_WIDTH * across, along - 0.5, SCRAP_BEND * (1 - (2 * along - 1) ** 2)]
   ));
@@ -103,7 +104,16 @@ export function createConfetti(getFloor: (place: Vec2) => ConfettiFloor) {
 
     return [along - 0.5 + CURL_HALF_WIDTH * across, CURL_RADIUS * Math.sin(angle), CURL_RADIUS * Math.cos(angle)];
   });
-  const pieces = Array.from({ length: PIECE_COUNT }, (_, index) => createPiece(index, { scrap, curl }, getFloor));
+
+  return { scrap, curl };
+}
+
+/**
+ * Scraps of paper and foil that tumble down from above all the time. Those of the first seconds stay where they land.
+ * `getFloor` is what a place of the ground, x and z, has under it.
+ */
+export function createConfetti(parts: ConfettiParts, getFloor: (place: Vec2) => ConfettiFloor) {
+  const pieces = Array.from({ length: PIECE_COUNT }, (_, index) => createPiece(index, parts, getFloor));
 
   /** The pieces at the `time` of the page over the `ground` */
   function place(ground: GlassPose, time: number) {
@@ -126,7 +136,7 @@ export function createConfetti(getFloor: (place: Vec2) => ConfettiFloor) {
 }
 
 function createPiece(
-  index: number, { scrap, curl }: { scrap: GlassMesh; curl: GlassMesh }, getFloor: (place: Vec2) => ConfettiFloor,
+  index: number, { scrap, curl }: ConfettiParts, getFloor: (place: Vec2) => ConfettiFloor,
 ): Piece {
   // The multiples of these numbers, without what is before the point, fill a cube evenly
   const seed = [0.81917, 0.67104, 0.54970].map((step) => getFraction(step * (index + 1)));

@@ -89,7 +89,7 @@ class WSegmentedController(
     private val initialPagePrefetchCount: Int? = null,
     private val applyPagerSideInsets: Boolean = true,
     // Keeps the tab bar (and its menu) visible even when there is only one item.
-    private val showSingleItemTabs: Boolean = false,
+    showSingleItemTabs: Boolean = false,
     // Shows the arrow indicator next to the active tab when it has a menu.
     private val showActiveTabArrow: Boolean = true,
     // Stretches pilled tabs across the screen with a tinted active thumb.
@@ -442,6 +442,13 @@ class WSegmentedController(
     }
 
     override fun showOverlappedChrome() = headerFader.show()
+
+    var showSingleItemTabs = showSingleItemTabs
+        set(value) {
+            if (field == value) return
+            field = value
+            updateTabBarPresentation(animated = false)
+        }
 
     private val shouldShowSegmentedControl: Boolean
         get() = items.size > 1 || showSingleItemTabs

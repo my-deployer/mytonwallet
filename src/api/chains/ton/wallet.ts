@@ -206,8 +206,9 @@ export async function getWalletBalance(
   network: ApiNetwork,
   walletOrAddress: TonWallet | string,
   signal?: AbortSignal,
+  demand?: FetchDemand,
 ): Promise<bigint> {
-  return (await getWalletInfo(network, walletOrAddress, signal)).balance;
+  return (await getWalletInfo(network, walletOrAddress, signal, demand)).balance;
 }
 
 export async function getWalletSeqno(network: ApiNetwork, walletOrAddress: TonWallet | string): Promise<number> {

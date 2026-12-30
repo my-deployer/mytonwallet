@@ -238,6 +238,7 @@ func crosschainAdjustedNativeMaxAmount(
                 )
                 networkFee = feeData.networkFee
                 realNetworkFee = feeData.realNetworkFee
+                swapEstimate.nativeReserve = feeData.nativeReserve
                 try Task.checkCancellation()
             }
             swapEstimate.networkFee = networkFee
@@ -292,7 +293,7 @@ func crosschainAdjustedNativeMaxAmount(
         sellingToken: ApiToken,
         account: SwapAccountSnapshot,
         amount: BigInt?
-    ) async throws -> (networkFee: MDouble?, realNetworkFee: MDouble?) {
+    ) async throws -> (networkFee: MDouble?, realNetworkFee: MDouble?, nativeReserve: BigInt?) {
         let chain = sellingToken.chain
         let options = ApiCheckTransactionDraftOptions(
             accountId: account.id,
@@ -317,7 +318,7 @@ func crosschainAdjustedNativeMaxAmount(
         let decimals = chain.nativeToken.decimals
         let networkFee = draft.fullNativeFee.flatMap { MDouble.forBigInt($0, decimals: decimals) }
         let realNetworkFee = draft.realNativeFee.flatMap { MDouble.forBigInt($0, decimals: decimals) }
-        return (networkFee, realNetworkFee)
+        return (networkFee, realNetworkFee, draft.nativeReserve)
     }
 
     /// The most the gasless relayer may take in the sold token for a deposit whose network fee the native balance cannot pay

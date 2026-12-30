@@ -112,7 +112,7 @@ import { getKnownAddressInfo } from '../../../common/addresses';
 import { createDappPromise } from '../../../common/dappPromises';
 import { isUpdaterAlive } from '../../../common/helpers';
 import { getMfaRequest } from '../../../common/mfa';
-import { getTokenById, tokensPreload } from '../../../common/tokens';
+import { getTokenById, isTokenInBackendCatalog, tokensPreload } from '../../../common/tokens';
 import { bytesToHex, hexToBytes } from '../../../common/utils';
 import { ApiServerError, ApiUserRejectsError } from '../../../errors';
 import { callHook } from '../../../hooks';
@@ -674,6 +674,9 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
         demand,
         checkResult.parsedPayloads,
       );
+      if (checkResult.mfaRefill) {
+        transactionsForRequest[transactionsForRequest.length - 1].isMfaRefill = true;
+      }
 
       // Air renders from its native token store, which this cache does not mirror right after a cold start
       if (!IS_AIR_APP && await hasUncachedToken(transactionsForRequest)) {
@@ -1737,13 +1740,26 @@ async function prepareTransactionForRequest(
         normalizedAddress,
         isScam,
         ...getTransferPayloadDanger(payload, expectedOwnerAddress),
-        displayedToAddress: toAddress,
+        displayedToAddress: getDisplayedToAddress(toAddress, payload, expectedOwnerAddress),
         networkFee: emulation.isFallback
           ? bigintDivideToNumber(emulation.networkFee, messages.length)
           : emulation.traceOutputs[index]?.networkFee ?? 0n,
       };
     },
   ));
+}
+
+/**
+ * The wallet accepts a jetton wallet that its minter derives, so only a minter of the catalogue the backend last gave
+ * vouches that the message goes to a jetton wallet which passes the tokens on, not to a contract which keeps the coins.
+ * Until a catalogue loads, none does. The coins that the recipient does not get come back to the response destination.
+ */
+function getDisplayedToAddress(toAddress: string, payload: ApiParsedPayload | undefined, ownerAddress: string) {
+  return payload?.type === 'tokens:transfer'
+    && isTokenInBackendCatalog(payload.tokenId)
+    && areAddressesEqual(payload.responseDestination, ownerAddress)
+    ? payload.destination
+    : toAddress;
 }
 
 // Classic shows a token amount in the units of the cached token, so a token missing there cannot be shown.

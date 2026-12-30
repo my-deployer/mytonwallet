@@ -301,7 +301,8 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
     private func selected(item: SettingsItem.Identifier, sourceView: UIView?) {
         switch item {
         case .editWalletName:
-            AppActions.showRenameAccount(accountId: AccountStore.accountId!)
+            guard let accountId = AccountStore.accountId else { return }
+            AppActions.showRenameAccount(accountId: accountId)
             
         case .account(let accountId):
             pauseReloadData = true // prevent showing new data while switching away from settings tab

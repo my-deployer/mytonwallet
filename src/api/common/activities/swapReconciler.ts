@@ -8,6 +8,7 @@ import {
 } from '../../../util/activities';
 import { sortActivities } from '../../../util/activities/order';
 import { getRelayableCexDepositHash } from '../../../util/swap/cexDepositFee';
+import { getShownRoute } from '../../../util/swap/route';
 
 /**
  * One swap the wallet knows about is represented up to three times: the local row created at submit
@@ -85,6 +86,8 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
     merged = { ...merged, networkFee: existing.networkFee, extra: { ...merged.extra, isGasless: true } };
   }
 
+  if (existing.kind === 'swap' && merged.kind === 'swap') merged = keepNewerRoute(merged, existing) as T;
+
   // The source-chain receipt is not the settlement of a LI.FI swap. Its status may have been
   // projected into a cached row by an older client; a fresh backend swap row corrects it.
   if (incoming.kind === 'swap' && incoming.lifi && getIsBackendSwapId(incoming.id)) {
@@ -105,13 +108,41 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
     return { ...merged, status: existing.status, toAmount: existing.toAmount, layerzero: existing.layerzero };
   }
 
-  if (isEarlierViewOfSettledSwap(existing, merged)) return existing as T;
+  if (existing.kind === 'swap' && merged.kind === 'swap' && isEarlierViewOfSettledSwap(existing, merged)) {
+    return keepSettledSwap(existing, merged) as T;
+  }
 
   if (STATUS_RANK[existing.status] <= STATUS_RANK[incoming.status]) return merged;
   if (existing.kind === 'swap' && merged.kind === 'swap' && existing.cex && merged.cex) {
     merged = { ...merged, cex: { ...merged.cex, status: existing.cex.status } };
   }
   return { ...merged, status: existing.status };
+}
+
+/**
+ * The route a swap row carries moves apart from the swap, so of two versions of the row the one that knows the later
+ * revision of the route tells it, whichever is the newer otherwise. A swap given up for another carries none any more.
+ */
+export function keepNewerRoute<T extends ApiSwapActivity>(swap: T, other: ApiSwapActivity): T {
+  if (swap.isReplaced || !other.route || (swap.route && swap.route.revision >= other.route.revision)) return swap;
+  return { ...swap, route: other.route };
+}
+
+/**
+ * The settled swap in place of an earlier view of it (`isEarlierViewOfSettledSwap`), which is still the later word on
+ * the route: how far it got, and whether the swap is a hop hidden under it. `earlierView` has the newer route already
+ * (`keepNewerRoute`).
+ */
+export function keepSettledSwap(settled: ApiSwapActivity, earlierView: ApiSwapActivity): ApiSwapActivity {
+  const { route, routeSwapId } = earlierView;
+  if (settled.route === route && settled.routeSwapId === routeSwapId) return settled;
+
+  return {
+    ...settled,
+    route,
+    routeSwapId,
+    ...(settled.routeSwapId !== routeSwapId && { shouldHide: earlierView.shouldHide }),
+  };
 }
 
 /** An incoming row that tells who paid the fee has read it from the chain (the backend transport's row, the details) */
@@ -175,20 +206,25 @@ function getChainActivityKeys(activity: ApiActivity) {
 /**
  * Projects a slice of chain activities against the swap rows that may represent them. Matched chain activities are
  * hidden under their swap row. A history `window` also admits rows created inside it; without a window a row needs
- * an identified source in the slice. The result is sorted.
+ * an identified source in the slice. The row that carries a swap route is also emitted with any of the later hops,
+ * whose rows are hidden under it. The result is sorted.
  *
  * A chain activity no swap row claims loses the swap projection it carried, unless `shouldKeepUnclaimed` is set:
- * then someone else has projected the activities, and `swapRows` are not all the swaps there are.
+ * then someone else has projected the activities, and `allSwapRows` are not all the swaps there are.
  */
 export function projectSwapActivities(
   activities: readonly ApiActivity[],
-  swapRows: readonly ApiSwapActivity[],
+  allSwapRows: readonly ApiSwapActivity[],
   window?: SwapProjectionWindow,
   shouldKeepUnclaimed = false,
 ): ApiActivity[] {
+  const swapRows = dropLinksToStoppedRoutes(allSwapRows);
   const swapRowById = new Map(swapRows.map((swap) => [swap.id, swap]));
   const swapIdsByKey = new Map<string, Set<string>>();
   for (const swap of swapRows) {
+    // A swap given up unsent has no chain activity: a hash its local row still knows would hide the one it names
+    if (swap.isReplaced) continue;
+
     for (const key of getSwapRowKeys(swap)) {
       swapIdsByKey.set(key, new Set([...(swapIdsByKey.get(key) ?? []), swap.id]));
     }
@@ -214,13 +250,18 @@ export function projectSwapActivities(
     matchedBySwapId.set(swapId, [...(matchedBySwapId.get(swapId) ?? []), activity]);
   }
 
+  const isInSlice = ({ id, timestamp }: ApiSwapActivity) => (
+    matchedBySwapId.has(id) || Boolean(window && timestamp >= window.fromTime && timestamp <= window.toTime)
+  );
+  // The later hops of a swap route bring the row they are hidden under
+  const routeSwapIds = new Set(swapRows.filter(isInSlice).map(({ routeSwapId }) => routeSwapId));
+
   const projectedSwaps: ApiSwapActivity[] = [];
   const hiddenById = new Map<string, ApiActivity>();
   const depositById = new Map<string, ApiActivity>();
   for (const swap of swapRows) {
+    if (!isInSlice(swap) && !routeSwapIds.has(getSwapRowBackendId(swap))) continue;
     const sources = matchedBySwapId.get(swap.id) ?? [];
-    const isInWindow = window && swap.timestamp >= window.fromTime && swap.timestamp <= window.toTime;
-    if (!sources.length && !isInWindow) continue;
 
     // A Futures deposit is the other way round: the transfer is the activity, and its swap is what stays hidden
     if (getIsPerpsDepositSwap(swap)) {
@@ -231,8 +272,9 @@ export function projectSwapActivities(
       continue;
     }
 
-    // A DEX route that failed in part is not summarized: the summary leaves the feed and the actions stay raw
-    if (!swap.cex && !swap.lifi && !swap.layerzero && sources.some(hasFailed)) {
+    // A DEX route that failed in part is not summarized: the summary leaves the feed and the actions stay raw. The rows
+    // of a swap route stay when the part that failed did not stop the route
+    if (!swap.cex && !swap.lifi && !swap.layerzero && sources.some(hasFailed) && !isPassedByRoute(swap, swapRows)) {
       projectedSwaps.push(buildFailedRouteSummary(swap, sources));
       continue;
     }
@@ -290,8 +332,14 @@ export function reconcileActivityUpdate(
   const incoming = uniqueById([...(pending ?? []), ...confirmed]);
   const incomingIds = new Set(incoming.map(({ id }) => id));
   const known = uniqueById([...previous, ...context]);
+  const knownById = new Map(known.map((activity) => [activity.id, activity]));
   const held = known.filter(({ id }) => !incomingIds.has(id));
-  const swapRows = uniqueSwapRows([...incoming.filter(isSwapRow), ...held.filter(isSwapRow)]);
+  // An incoming row may be read before the route moved on, and the hops are hidden or shown by what the route says
+  const incomingSwapRows = incoming.filter(isSwapRow).map((swap) => {
+    const knownSwap = knownById.get(swap.id);
+    return knownSwap && isSwapRow(knownSwap) ? keepNewerRoute(swap, knownSwap) : swap;
+  });
+  const swapRows = dropLinksToStoppedRoutes(uniqueSwapRows([...incomingSwapRows, ...held.filter(isSwapRow)]));
   const incomingChainRows = incoming.filter((activity) => !isSwapRow(activity));
   const heldVisibleChainRows = held.filter((activity) => !isSwapRow(activity) && activity.shouldHide !== true);
   const chainRows = [...incomingChainRows, ...heldVisibleChainRows];
@@ -423,13 +471,13 @@ export function uniqueSwapRows(swapRows: readonly ApiSwapActivity[]) {
     const isBackendOverLocal = getIsTxIdLocal(existing.id) && getIsBackendSwapId(swap.id);
     const [winner, other] = isBackendOverLocal ? [swap, existing] : [existing, swap];
     const externalMsgHashNorm = winner.externalMsgHashNorm ?? other.externalMsgHashNorm;
-    byBackendId.set(backendId, {
+    byBackendId.set(backendId, keepNewerRoute({
       ...winner,
       hashes: unique([...winner.hashes, ...other.hashes]),
       msgHash: winner.msgHash ?? other.msgHash,
       externalMsgHashNorm,
       traceId: getTraceIdOfMessage(externalMsgHashNorm, [winner, other]),
-    });
+    }, other));
   }
   return [...byBackendId.values()];
 }
@@ -469,8 +517,9 @@ function buildProjectedSwap(swap: ApiSwapActivity, sources: readonly ApiActivity
     status,
     toAmount,
     ...(gaslessNetworkFee !== undefined && { networkFee: gaslessNetworkFee }),
-    // What an earlier projection hid shows again, but a swap another one took over stays hidden
-    shouldHide: swap.isReplaced ? true : undefined,
+    // What an earlier projection hid shows again, but a swap another one took over stays hidden, and so does a later
+    // hop of a swap route while the route shows as one swap
+    shouldHide: swap.isReplaced || swap.routeSwapId ? true : undefined,
     ...(externalMsgHashNorm && { externalMsgHashNorm }),
     traceId,
     extra: {
@@ -531,6 +580,42 @@ function buildFailedRouteSummary(swap: ApiSwapActivity, sources: readonly ApiAct
       },
     },
   };
+}
+
+/**
+ * A route that stopped shows its hops as the swaps they are. The row of a hop read before the stop still names the row it
+ * was hidden under, and nothing reads the hop again once its route has stopped, so the newer word of that row decides.
+ */
+function dropLinksToStoppedRoutes(swapRows: readonly ApiSwapActivity[]) {
+  const stoppedIds = new Set(swapRows.flatMap((swap) => (
+    swap.route?.state === 'stopped' ? [getSwapRowBackendId(swap)] : []
+  )));
+  if (!stoppedIds.size) return swapRows;
+
+  return swapRows.map((swap) => (
+    swap.routeSwapId && stoppedIds.has(swap.routeSwapId) ? showHopOfStoppedRoute(swap) : swap
+  ));
+}
+
+/**
+ * The row of a hop without its link to the route, which has stopped. A row the backend projected is not projected again,
+ * so it is shown here, unless it is hidden for another reason.
+ */
+export function showHopOfStoppedRoute<T extends ApiSwapActivity>(swap: T): T {
+  const isHiddenAnyway = swap.isReplaced || swap.extra?.reconciliation?.reason === 'ton-partial-failure-deaggregated';
+  return { ...swap, routeSwapId: undefined, ...(!isHiddenAnyway && { shouldHide: undefined }) };
+}
+
+/**
+ * Whether the swap route the user sees as one swap went past this swap: the hop it was made for has delivered, whatever
+ * part of it failed. The row of the first hop carries the route, and that of a later hop names the row that does.
+ */
+function isPassedByRoute(swap: ApiSwapActivity, swapRows: readonly ApiSwapActivity[]) {
+  if (!swap.routeSwapId) return getShownRoute(swap)?.hops[0].state === 'done';
+
+  const carrier = swapRows.find((row) => getSwapRowBackendId(row) === swap.routeSwapId);
+  const hop = carrier && getShownRoute(carrier)?.hops.find(({ swapId }) => swapId === getSwapRowBackendId(swap));
+  return hop?.state === 'done';
 }
 
 /** The amount the wallet actually received: the target token netted over the swap legs of the trace. */

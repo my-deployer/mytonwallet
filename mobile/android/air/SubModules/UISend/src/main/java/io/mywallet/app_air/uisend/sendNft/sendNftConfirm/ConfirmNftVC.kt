@@ -116,7 +116,8 @@ class ConfirmNftVC(
             val resolvedAddress: String,
             val fee: BigInteger,
             val addressName: String? = null,
-            val isScam: Boolean = false
+            val isScam: Boolean = false,
+            val domainAddressWarning: String? = null
         ) : Mode()
 
         data class ReturnTestCard(val accountId: String) : Mode() {
@@ -229,13 +230,24 @@ class ConfirmNftVC(
         text = memoText
     }
 
+    private val domainAddressWarningLabel =
+        (mode as? Mode.Send)?.domainAddressWarning?.let { text ->
+            WAlertLabel(context, text, coloredText = true)
+        }
+
     private val addressSectionView by lazy {
         WView(context).apply {
             addView(addressTitleLabel, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(addressInputView, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            domainAddressWarningLabel?.let {
+                addView(it, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
             setConstraints {
                 toTop(addressTitleLabel)
                 topToBottom(addressInputView, addressTitleLabel)
+                domainAddressWarningLabel?.let {
+                    topToBottom(it, addressInputView, ViewConstants.GAP.toFloat())
+                }
             }
         }
     }

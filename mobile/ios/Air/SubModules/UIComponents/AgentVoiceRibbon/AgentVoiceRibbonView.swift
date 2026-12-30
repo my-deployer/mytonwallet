@@ -154,6 +154,7 @@ public final class AgentVoiceRibbonView: UIView {
     }
 
     private func render() {
+        guard !model.isFinished else { return }
         guard canRender, let pipeline = AgentVoiceRibbonResources.pipeline, let queue = AgentVoiceRibbonResources.queue,
               let metalLayer, bounds.width > 0, bounds.height > 0,
               inFlight.wait(timeout: .now()) == .success else { return }

@@ -450,7 +450,9 @@ class WBalanceView(context: Context) :
 
                 override fun onAnimationEnd(animation: Animator) {
                     isAnimating = false
-                    reposition(onBackground = true)
+                    // Not in the background: such a pass skips text of the same width once `isAnimating` is off, and
+                    // with animations off no earlier frame drew it
+                    reposition(onBackground = false)
                     animator = null
                     onAnimationStateChanged?.invoke(false)
                 }

@@ -885,10 +885,24 @@ extension HeroParticleTests {
         XCTAssertNil(renderer(), "Offscreen cells must release the paused renderer")
     }
 
+    func testRevealedBalanceSkipsRasterDrawingAndCanBeConcealedAgain() {
+        let dust = CardSpoilerDustView(frame: CGRect(x: 0, y: 0, width: 340, height: 130))
+        dust.fieldRect = CGRect(x: 40, y: 45, width: 260, height: 40)
+        let renderer = UIGraphicsImageRenderer(bounds: dust.bounds)
+        for concealed in [true, false, true] {
+            dust.setConcealed(concealed, animated: false)
+            let before = dust.rasterDrawCount
+            // A layout or theme change can ask even the hidden layer to draw.
+            _ = renderer.image { _ in dust.draw(dust.bounds) }
+            XCTAssertEqual(dust.rasterDrawCount - before, concealed ? 1 : 0)
+        }
+    }
+
     func testDustMetalPreservesOpacityUnionsColorsAndParticleShape() throws {
         let dust = CardSpoilerDustView(frame: CGRect(x: 0, y: 0, width: 340, height: 130))
         dust.settings = .hero
         dust.fieldRect = CGRect(x: 40, y: 45, width: 260, height: 40)
+        dust.setConcealed(true, animated: false)
         dust.gradientFrame = dust.fieldRect
         dust.advance(by: 1.0 / 60)
         let format = UIGraphicsImageRendererFormat(); format.scale = 3
@@ -955,6 +969,7 @@ extension HeroParticleTests {
         let dust = CardSpoilerDustView(frame: CGRect(x: 0, y: 0, width: 420, height: 150))
         dust.settings = .hero
         dust.fieldRect = CGRect(x: 70, y: 55, width: 280, height: 40)
+        dust.setConcealed(true, animated: false)
         let renderer = try XCTUnwrap(CardDustMetalView(particleCapacity: 6000))
         renderer.setPalette(color: .white, gradient: nil, frame: .zero, traits: dust.traitCollection)
         let format = UIGraphicsImageRendererFormat(); format.scale = 3

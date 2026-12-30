@@ -7,8 +7,11 @@ import { addBackdrop, addSnowfall, GlassMoment } from '../glass/artwork';
 import { GlassFrame } from '../glass/frame';
 import { mix, smoothstep } from '../glass/math';
 import { addLargeText, getLargeTextHeight } from '../glass/numbers';
-import { COIN_RADIUS, COIN_TOP, createFinaleCoin } from './finaleCoin';
-import { createFinaleSummary } from './finaleSummary';
+import { inWorkshop } from '../glass/workshop';
+import {
+  COIN_RADIUS, COIN_TOP, createFinaleCoin, makeFinaleCoinParts,
+} from './finaleCoin';
+import { createFinaleSummary, makeFinaleSummaryParts } from './finaleSummary';
 import { addFireworks, SPARKS } from './fireworks';
 
 interface FinaleOptions {
@@ -88,6 +91,11 @@ const BURSTS: Burst[] = [
   },
 ];
 
+const makeParts = inWorkshop('finale', async (rowCount: number) => ({
+  coin: await makeFinaleCoinParts(),
+  summary: makeFinaleSummaryParts(rowCount),
+}));
+
 /**
  * Fireworks behind a large coin with a title under it. Both go up after a moment, and the year's summary comes below.
  */
@@ -95,8 +103,9 @@ export async function createFinaleArtwork(typesetter: GlassTypesetter, {
   title, titleScale, logo, coinScale, summaryDrop, heading, rows,
 }: FinaleOptions): Promise<GlassArtwork> {
   const lines = typesetter.setLargeText(title, TEXT_WIDTH);
-  const coin = await createFinaleCoin(logo);
-  const summary = await createFinaleSummary(typesetter, heading, rows);
+  const parts = await makeParts(rows.length);
+  const coin = createFinaleCoin(parts.coin, logo);
+  const summary = await createFinaleSummary(parts.summary, typesetter, heading, rows);
   /** From the line that the title stands on to the middle of the coin over it, without the gap between them */
   const coinLift = getLargeTextHeight(lines) + coinScale * COIN_RADIUS;
   const fullHeight = coinLift + coinScale * COIN_TOP;

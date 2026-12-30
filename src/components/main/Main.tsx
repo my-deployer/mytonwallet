@@ -2,7 +2,7 @@ import React, { memo, requestAfterRender, useEffect, useLayoutEffect, useRef } f
 import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type { ApiStakingState } from '../../api/types';
-import type { NavigationTab, Theme } from '../../global/types';
+import type { AnimationLevel, NavigationTab, Theme } from '../../global/types';
 
 import { IS_EXPLORER } from '../../config';
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
@@ -99,6 +99,7 @@ type StateProps = {
   isSearchResumed: boolean;
   theme: Theme;
   accentColorIndex?: number;
+  animationLevel: AnimationLevel;
 };
 
 const UPDATE_SWAPS_INTERVAL_NOT_FOCUSED = 15000; // 15 sec
@@ -128,6 +129,7 @@ function Main({
   isSearchResumed,
   theme,
   accentColorIndex,
+  animationLevel,
 }: OwnProps & StateProps) {
   const {
     openBackupWalletModal,
@@ -176,9 +178,11 @@ function Main({
     bannerRef: yearRecapBannerRef,
     capsuleRef: yearRecapCapsuleRef,
     isOpening: isYearRecapOpening,
+    isLongOpening: isYearRecapLongOpening,
+    prepareStories: prepareYearRecap,
     openStories: openYearRecap,
     renderStories,
-  } = useYearRecapStories(accountId);
+  } = useYearRecapStories(accountId, animationLevel);
 
   usePreventPinchZoomGesture(isMediaViewerOpen);
 
@@ -290,6 +294,8 @@ function Main({
             yearRecapBannerRef={yearRecapBannerRef}
             yearRecapCapsuleRef={yearRecapCapsuleRef}
             isYearRecapOpening={isYearRecapOpening}
+            isYearRecapLongOpening={isYearRecapLongOpening}
+            onYearRecapShow={prepareYearRecap}
             onYearRecapOpen={openYearRecap}
             onHeightChange={handleBannersHeightChange}
           />
@@ -458,6 +464,7 @@ export default memo(
         isSearchResumed: Boolean(global.search?.isResumed),
         theme: global.settings.theme,
         accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
+        animationLevel: global.settings.animationLevel,
       };
     },
     getIsMainActive,

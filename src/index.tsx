@@ -19,6 +19,7 @@ import { enableStrict } from './lib/fasterdom/stricterdom';
 import { prepareTokenIdMigration } from './global/cache';
 import { betterView } from './util/betterView';
 import { addChunkLoadErrorListener } from './util/chunkLoading';
+import { matchTokenActionPath } from './util/deeplink/tokenAction';
 import { initE2eHooks } from './util/e2eHooks';
 import { initElectron } from './util/electron';
 import { initExtensionWindow } from './util/extensionWindow';
@@ -74,16 +75,19 @@ addChunkLoadErrorListener(() => {
 });
 
 void (async () => {
-  // A public article needs neither a wallet nor the Agent runtime.
-  if (IS_EXPLORER && window.location.pathname.startsWith('/news/')) {
-    const { default: ExplorerNews } = await import('./components/ExplorerNews');
-    requestMutation(() => {
-      switchTheme(THEME_DEFAULT);
-      setupDocumentEnvironment();
-      document.documentElement.classList.add('is-rendered');
-      TeactDOM.render(<ExplorerNews />, document.getElementById('root')!);
-    });
-    return;
+  if (IS_EXPLORER) {
+    const { pathname } = window.location;
+    if (pathname.startsWith('/news/')) {
+      const { default: ExplorerNews } = await import('./components/ExplorerNews');
+      renderInsteadOfApp(<ExplorerNews />);
+      return;
+    }
+
+    if (matchTokenActionPath(pathname)) {
+      const { default: ExplorerInstall } = await import('./components/ExplorerInstall');
+      renderInsteadOfApp(<ExplorerInstall />);
+      return;
+    }
   }
 
   const storageEngineCheck = IS_ELECTRON_ENGINE ? await checkStorageEngine() : 'passed';

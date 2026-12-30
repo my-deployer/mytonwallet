@@ -10,6 +10,7 @@ import type { DropdownItem } from '../../../ui/Dropdown';
 import { CURRENCIES } from '../../../../config';
 import { Big } from '../../../../lib/big.js';
 import {
+  selectAccountPerpsEquity,
   selectAccountStakingStates,
   selectCurrentAccountId,
   selectCurrentAccountTokens,
@@ -43,6 +44,7 @@ interface StateProps {
   tokens?: UserToken[];
   currencyRates?: ApiCurrencyRates;
   stakingStates?: ApiStakingState[];
+  perpsEquity?: string;
 }
 
 function CurrencySwitcherMenu({
@@ -58,6 +60,7 @@ function CurrencySwitcherMenu({
   tokens,
   currencyRates,
   stakingStates,
+  perpsEquity,
   onClose,
   onChange,
 }: OwnProps & StateProps) {
@@ -76,7 +79,7 @@ function CurrencySwitcherMenu({
     }
 
     const totalBalanceInUsd = new Big(
-      calculateFullBalance(tokens, stakingStates).primaryValueUsd,
+      calculateFullBalance(tokens, stakingStates, undefined, perpsEquity).primaryValueUsd,
     );
 
     return entries
@@ -93,7 +96,7 @@ function CurrencySwitcherMenu({
           description: formattedBalance,
         };
       });
-  }, [excludedCurrency, tokens, currencyRates, stakingStates, hideBalance]);
+  }, [excludedCurrency, tokens, currencyRates, stakingStates, perpsEquity, hideBalance]);
 
   const handleBaseCurrencyChange = useLastCallback((currency: string) => {
     onClose();
@@ -146,6 +149,7 @@ export default memo(withGlobal<OwnProps>(
       tokens: selectCurrentAccountTokens(global),
       currencyRates: global.currencyRates,
       stakingStates: selectAccountStakingStates(global, currentAccountId!),
+      perpsEquity: selectAccountPerpsEquity(global, currentAccountId!),
     };
   },
   // The tokens and rates change with every price tick, so the closed menu follows no updates. A closing menu keeps

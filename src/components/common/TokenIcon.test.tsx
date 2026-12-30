@@ -51,6 +51,31 @@ describe('TokenIcon', () => {
     await pause(RENDER_DELAY);
   }
 
+  it('keeps normal URLs and redirects only generated token images in local Web E2E', async () => {
+    const url = 'https://static.mytonwallet.org/token-images/generated/ton%3AEQtest.webp';
+    await render(url);
+    expect(getImage()?.getAttribute('src')).toBe(url);
+
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env, APP_ENV: 'development', WITH_TEST_IDS: '1', WEB_E2E_TOKEN_IMAGES: '1',
+    });
+    try {
+      const other = url.replace('mytonwallet.org', 'example.com');
+      await render(other);
+      expect(getImage()?.getAttribute('src')).toBe(other);
+      await render(url);
+      expect(getImage()?.getAttribute('src')).toBe('/__e2e/token-images/generated/ton%3AEQtest.webp');
+      await render(`${url}?v=8f6088ce`);
+      expect(getImage()?.getAttribute('src')).toBe('/__e2e/token-images/generated/ton%3AEQtest.webp?v=8f6088ce');
+      env.replaceValue({ ...process.env, APP_ENV: 'production' });
+      await render(other);
+      await render(url);
+      expect(getImage()?.getAttribute('src')).toBe(url);
+    } finally {
+      env.restore();
+    }
+  });
+
   it('keeps a new image transparent until it loads, and shows an image seen before at once', async () => {
     await render(FIRST_IMAGE);
     expect(getImage()!.classList.contains('loading')).toBe(true);

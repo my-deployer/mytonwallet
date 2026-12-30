@@ -24,6 +24,19 @@ public extension ApiChain {
 
     func isValidDomain(_ domain: String) -> Bool {
         guard isSupported else { return false }
-        return config.isDnsSupported && DNSHelpers.isDnsDomain(domain)
+        return switch config.domainService {
+        case .tonDns: DNSHelpers.isDnsDomain(domain)
+        case .ens: DNSHelpers.isEnsDomain(domain)
+        case nil: false
+        }
+    }
+
+    /// The chains to look up a wallet in by its address or domain. The chains of one naming service share its domains, so
+    /// the first of them is enough to find the wallet.
+    static func lookupChains(for addressOrDomain: String, in chains: [ApiChain] = allCases) -> [ApiChain] {
+        if let domainChain = chains.first(where: { $0.isValidDomain(addressOrDomain) }) {
+            return [domainChain]
+        }
+        return chains.filter { $0.isValidAddress(addressOrDomain) }
     }
 }

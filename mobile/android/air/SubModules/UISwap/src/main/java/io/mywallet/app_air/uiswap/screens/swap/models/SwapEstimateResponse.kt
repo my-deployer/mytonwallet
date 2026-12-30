@@ -114,19 +114,20 @@ data class SwapEstimateResponse(
     val impact: Double?
         get() = dex?.impact ?: swapRoute?.value?.impact
 
+    /** The venue values the output above the input: the gap to the market is no loss, a token's price is wrong */
+    val isRateAboveMarket: Boolean
+        get() = (dex?.isRateAboveMarket ?: swapRoute?.value?.isRateAboveMarket) == true
+
     /** The exchange whose terms the user accepts: that of a CEX quote, or of any hop of a route */
     val exchange: MApiSwapCexEstimateResponse?
         get() = cex ?: swapRoute?.exchange
 
+    /** How far the rate is from the market on either side, as the warning about it shows it */
+    val rateGapFmt = formatPercent(impact ?: 0.0)
+
     // The swap service reports an impact the venue does not measure as a negative number
-    val priceImpactFmt = (impact ?: 0.0).takeIf { it >= 0 }?.let {
-        it.toString(
-            decimals = 2,
-            currency = "",
-            currencyDecimals = 2,
-            smartDecimals = true
-        ) + "%"
-    } ?: "—"
+    val priceImpactFmt = (if (isRateAboveMarket) 0.0 else impact ?: 0.0).takeIf { it >= 0 }
+        ?.let { formatPercent(it) } ?: "—"
 
     val minReceivedFmt = toAmountMin.toString(
         decimals = request.tokenToReceive.decimals,
@@ -210,6 +211,13 @@ data class SwapEstimateResponse(
 
     val shouldShowPriceImpactWarning: Boolean
         get() = (impact ?: return false) > MAX_PRICE_IMPACT_VALUE
+
+    private fun formatPercent(value: Double) = value.toString(
+        decimals = 2,
+        currency = "",
+        currencyDecimals = 2,
+        smartDecimals = true
+    ) + "%"
 
     private fun amountFmt(amount: BigInteger?, token: IApiToken): String = amount?.toString(
         decimals = token.decimals,

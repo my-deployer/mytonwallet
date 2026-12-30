@@ -317,6 +317,10 @@ export function buildStoryMorph(
     const element = copyElements[index];
     if (element) element.style.animationDelay = delays;
   });
+  // Otherwise the browser may draw the rest of the copy first, and its pictures some frames later
+  copy.querySelectorAll('img').forEach((image) => {
+    image.decoding = 'sync';
+  });
   snapshot.appendChild(copy);
 
   let background: StoryMorph['background'];

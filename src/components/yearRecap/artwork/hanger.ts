@@ -1,5 +1,6 @@
 import type { GlassBody } from '../glass/frame';
 import type { Vec2 } from '../glass/math';
+import type { GlassMesh } from '../glass/mesh';
 import type { GlassPose } from '../glass/pose';
 
 import { smoothstep } from '../glass/math';
@@ -13,14 +14,23 @@ const CAP_PROFILE: Vec2[] = [
 ];
 const CAP_FLUTES = 12;
 
-/** The brass cap and the eyelet that ornaments hang by */
-export async function createHanger() {
-  const cap = await createSculpture(smoothCurve(CAP_PROFILE, 4), ([radius, height], angle) => (
-    [radius * (1 + 0.06 * smoothstep(0.6, 0.9, radius) * Math.cos(CAP_FLUTES * angle)), height]
-  ));
-  const eyelet = createRing(0.36, 0.36);
+interface HangerParts {
+  cap: GlassMesh;
+  eyelet: GlassMesh;
+}
 
-  function placePart(mesh: GlassBody['mesh'], pose: GlassPose, height: number, radius: number): GlassBody {
+export async function makeHangerParts(): Promise<HangerParts> {
+  return {
+    cap: await createSculpture(smoothCurve(CAP_PROFILE, 4), ([radius, height], angle) => (
+      [radius * (1 + 0.06 * smoothstep(0.6, 0.9, radius) * Math.cos(CAP_FLUTES * angle)), height]
+    )),
+    eyelet: createRing(0.36, 0.36),
+  };
+}
+
+/** The brass cap and the eyelet that ornaments hang by */
+export function createHanger({ cap, eyelet }: HangerParts) {
+  function placePart(mesh: GlassMesh, pose: GlassPose, height: number, radius: number): GlassBody {
     return {
       mesh, pose: pose.place(createPose([0, height, 0], { scale: radius })), tint: TINTS.brass, surface: SURFACES.brass,
     };

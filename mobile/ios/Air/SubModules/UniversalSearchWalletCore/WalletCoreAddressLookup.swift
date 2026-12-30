@@ -133,8 +133,8 @@ struct WalletCoreAddressLookup {
     /// The first requests. A wallet that is already saved needs no check, while a domain may have moved since, and
     /// another chain may have a wallet of its own at the same address.
     mutating func start() -> [Request] {
-        let chains = input.chains.filter {
-            $0.isValidAddressOrDomain(text) && $0.isAddress(text, usableIn: input.network)
+        let chains = ApiChain.lookupChains(for: text, in: input.chains).filter {
+            $0.isAddress(text, usableIn: input.network)
         }
         let addressChains = chains.filter { !$0.isValidDomain(text) }
         savedAccountIDs = Set(addressChains.flatMap { findAccountIDs(at: text, chain: $0) })

@@ -10,7 +10,7 @@ struct DappConfirmationHeaderTests {
     @Test
     func tokenTransferUsesPayloadAmountInsteadOfAttachedNativeCurrency() throws {
         let payload = try JSONDecoder().decode(ApiParsedPayload.self, from: Data(
-            #"{"type":"tokens:transfer-non-standard","queryId":"0","amount":"748210000","destination":"recipient","tokenId":"tether-usdt"}"#.utf8
+            #"{"type":"tokens:transfer-non-standard","queryId":"0","amount":"748210000","destination":"recipient","tokenId":"\#(TON_USDT_TOKEN_ID)"}"#.utf8
         ))
         let header = makeHeader(transactions: [transfer(payload: payload)])
         guard case .token(let amount) = try #require(header.assets.first) else {
@@ -18,7 +18,7 @@ struct DappConfirmationHeaderTests {
             return
         }
         #expect(amount.amount == 748_210_000)
-        #expect(amount.token.tokenId == "tether-usdt")
+        #expect(amount.token.tokenId == TON_USDT_TOKEN_ID)
     }
 
     @Test
@@ -44,6 +44,48 @@ struct DappConfirmationHeaderTests {
         flagged.isDangerous = dangerous
         #expect(makeHeader(transactions: [unknown]).assets.isEmpty)
         #expect(makeHeader(transactions: [flagged], hidden: !dangerous).assets.isEmpty)
+    }
+
+    @Test
+    func twoFactorTopUpAddedByTheWalletIsNotSummarizedAsATransfer() throws {
+        let header = makeHeader(transactions: [transfer(), try mfaRefill()])
+        #expect(header.assets.count == 1)
+        guard case .token(let amount) = try #require(header.assets.first) else {
+            Issue.record("Expected the requested transfer's token")
+            return
+        }
+        #expect(amount.amount == 50_000_000)
+    }
+
+    @Test
+    func twoFactorTopUpAddedByTheWalletKeepsTheAmountOfAKnownToken() throws {
+        // 1,000,000 base units of the six-decimal USD₮ are 1 USD₮
+        let header = makeHeader(transactions: [transfer(payload: try jettonTransfer(tokenId: TON_USDT_TOKEN_ID)), try mfaRefill()])
+        #expect(header.compactSummary == "1 USD₮")
+    }
+
+    @Test
+    func tokenWithoutMetadataShowsNoAmountBesideTheTwoFactorTopUp() throws {
+        // A six-decimal jetton the wallet has no metadata for: the nine-decimal placeholder would read 0.001
+        let header = makeHeader(transactions: [transfer(payload: try jettonTransfer(tokenId: unknownJettonTokenId)), try mfaRefill()])
+        guard case .unknownToken(let token) = try #require(header.assets.first) else {
+            Issue.record("Expected the token without metadata")
+            return
+        }
+        #expect(header.assets.count == 1)
+        #expect(token.tokenId == unknownJettonTokenId)
+        #expect(header.compactSummary == "1 transfer")
+    }
+
+    @Test
+    func stonfiSwapShowsTheToncoinItSpendsBesideTheTwoFactorTopUp() throws {
+        let header = makeHeader(transactions: [transfer(payload: try jettonTransfer(tokenId: STON_PTON_TOKEN_ID, amount: 1_000_000_000)), try mfaRefill()])
+        guard case .token(let amount) = try #require(header.assets.first) else {
+            Issue.record("Expected the Toncoin the swap spends")
+            return
+        }
+        #expect(amount.token.tokenId == TONCOIN_TOKEN_ID)
+        #expect(header.compactSummary == "1 GRAM")
     }
 
     @Test
@@ -73,6 +115,12 @@ struct DappConfirmationHeaderTests {
     }
 
     @Test
+    func twoFactorTopUpAddedByTheWalletKeepsTheSwapSummary() throws {
+        let header = makeHeader(transactions: [try swapTransfer(), try mfaRefill()])
+        #expect(header.swapPayload?.amount == 1_000_000_000)
+    }
+
+    @Test
     func emulationDoesNotClassifyAnUnknownPayloadAsASwap() throws {
         let unknown = try JSONDecoder().decode(ApiParsedPayload.self, from: Data(
             #"{"type":"unknown","base64":"payload"}"#.utf8
@@ -95,6 +143,20 @@ struct DappConfirmationHeaderTests {
         var result = transfer(payload: payload)
         result.amount = 1_250_000_000
         return result
+    }
+
+    private let unknownJettonTokenId = "ton:EQAWithoutMetadata0000000000000000000000000000000"
+
+    private func jettonTransfer(tokenId: String, amount: Int = 1_000_000) throws -> ApiParsedPayload {
+        try JSONDecoder().decode(ApiParsedPayload.self, from: Data(
+            #"{"type":"tokens:transfer","queryId":"0","amount":"\#(amount)","destination":"recipient","responseDestination":"sender","forwardAmount":"1","tokenId":"\#(tokenId)","tokenAddress":"jetton"}"#.utf8
+        ))
+    }
+
+    private func mfaRefill() throws -> ApiDappTransfer {
+        try JSONDecoder().decode(ApiDappTransfer.self, from: Data(
+            #"{"toAddress":"extension","amount":"bigint:103000002","isUnknown":false,"isDangerous":false,"isMfaRefill":true,"normalizedAddress":"extension","displayedToAddress":"extension","networkFee":"bigint:3"}"#.utf8
+        ))
     }
 
     private func swapActivities(status: String = "completed") throws -> [ApiActivity] {

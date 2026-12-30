@@ -97,7 +97,9 @@ export async function readPerpsAccountPositions(
 let onUpdate: OnApiUpdate | undefined;
 let activePolling: { accountId: string; poll: NoneToVoidFunction } | undefined;
 const lastPublished = new Map<string, {
-  content: Omit<ApiPerpsAccountSnapshot, 'timestamp'>; streamExpiresAt?: number;
+  content: Omit<ApiPerpsAccountSnapshot, 'timestamp'>;
+  streamExpiresAt?: number;
+  failedRefreshSequence?: number;
 }>();
 let readSequence = 0;
 /** The answered read that started last, per account. An earlier read that answers after it must not overwrite it. */
@@ -198,10 +200,20 @@ export async function getPerpsPositionAssets() {
   return (assetsByChain.hyperliquid ?? []).map(withHyperliquidMarketData);
 }
 
-/** Reads the account's positions and publishes `updatePerpsPositions` when anything but their read time changed. */
+/** A direct read failure leaves iOS waiting for a complete positions update, even if only the read time changes. */
 export async function perpsRefreshPositions(accountId: string): Promise<ApiPerpsAccountSnapshot> {
   const sequence = ++readSequence;
+  const published = activePolling?.accountId === accountId ? lastPublished.get(accountId) : undefined;
+  try {
+    return await readAndPublishPositions(accountId, sequence);
+  } catch (err) {
+    // A push during this read replaces the captured entry. Polling needs the entry to report a minute of failures.
+    if (published) published.failedRefreshSequence = Math.max(sequence, published.failedRefreshSequence ?? 0);
+    throw err;
+  }
+}
 
+async function readAndPublishPositions(accountId: string, sequence: number) {
   const snapshot = await getPerpsAccountSnapshot(
     accountId, getPerpsPositionAssets, 'portfolio', 'perpsRefreshPositions',
   );
@@ -220,7 +232,9 @@ function publishPositions(
 
   // A new deadline keeps a quiet stream live. The first fallback must also reach a client that dropped an expired push.
   const previous = lastPublished.get(accountId);
-  if (streamExpiresAt !== previous?.streamExpiresAt || !areDeepEqual(content, previous?.content)) {
+  const isRecovery = previous?.failedRefreshSequence !== undefined
+    && sequence > previous.failedRefreshSequence && !snapshot.unavailableDexs.length;
+  if (isRecovery || streamExpiresAt !== previous?.streamExpiresAt || !areDeepEqual(content, previous?.content)) {
     lastPublished.set(accountId, { content, streamExpiresAt });
     onUpdate?.({ type: 'updatePerpsPositions', accountId, ...snapshot, streamExpiresAt });
   }
@@ -315,7 +329,7 @@ export function setupPerpsPositionsPolling(accountId: string, account: ApiAccoun
     async poll() {
       if (scope.streamExpiresAt && Date.now() < scope.streamExpiresAt) return;
       try {
-        await perpsRefreshPositions(accountId);
+        await readAndPublishPositions(accountId, ++readSequence);
         scope.lastReadAt = Date.now();
       } catch (err) {
         logDebugError('perpsPositionsPolling', err);

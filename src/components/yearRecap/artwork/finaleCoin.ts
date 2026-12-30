@@ -1,6 +1,7 @@
 import type { GlassMoment } from '../glass/artwork';
 import type { GlassFrame } from '../glass/frame';
 import type { Vec3 } from '../glass/math';
+import type { GlassMesh } from '../glass/mesh';
 import type { Snowbank } from '../glass/snowbank';
 
 import { settle } from '../glass/artwork';
@@ -10,7 +11,13 @@ import { createCoin } from '../glass/plates';
 import { createPose } from '../glass/pose';
 import { createHeap } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
-import { createHanger } from './hanger';
+import { createHanger, makeHangerParts } from './hanger';
+
+interface FinaleCoinParts {
+  coin: GlassMesh;
+  snow: GlassMesh;
+  hanger: Awaited<ReturnType<typeof makeHangerParts>>;
+}
 
 interface CoinPlace {
   /** Of the coin's middle on the board */
@@ -42,14 +49,16 @@ export const COIN_TOP = EYELET_HEIGHT + EYELET_RADIUS;
 const KNOT_HEIGHT = 640;
 const STRING_OPACITY = 0.6;
 
+export async function makeFinaleCoinParts(): Promise<FinaleCoinParts> {
+  return { coin: createCoin(), snow: await createHeap(SNOW), hanger: await makeHangerParts() };
+}
+
 /**
  * A large coin with snow on its edge, hung as an ornament. It comes down on its string and turns around once on the
  * way. `logo` covers both its faces.
  */
-export async function createFinaleCoin(logo: HTMLCanvasElement) {
-  const coin = createCoin();
-  const snow = await createHeap(SNOW);
-  const hanger = await createHanger();
+export function createFinaleCoin({ coin, snow, hanger: hangerParts }: FinaleCoinParts, logo: HTMLCanvasElement) {
+  const hanger = createHanger(hangerParts);
   const rim = getEdgeTint(logo) ?? TINTS.blue;
 
   return {

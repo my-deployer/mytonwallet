@@ -10,7 +10,7 @@ import { TransferState } from '../../global/types';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { getDappTransferAssets } from '../common/helpers/confirmationHeader';
+import { getDappRequestedTransfers, getDappTransferAssets } from '../common/helpers/confirmationHeader';
 import buildDappTransferSuccessToast from './helpers/buildDappTransferSuccessToast';
 
 import useLang from '../../hooks/useLang';
@@ -139,7 +139,7 @@ function DappTransferModal({
             assets={confirmationAssets}
             title={confirmationAssets.length ? undefined : lang('Unknown Transfer')}
             countLangKey="$many_transactions"
-            subtitlePrefix={(transactions?.length ?? 0) > 1 ? lang('to') : undefined}
+            subtitlePrefix={getDappRequestedTransfers(transactions ?? []).length > 1 ? lang('to') : undefined}
             dapp={dapp}
           />
         </PasswordForm>

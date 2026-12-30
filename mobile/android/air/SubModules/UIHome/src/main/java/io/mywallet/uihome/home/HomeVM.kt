@@ -45,7 +45,6 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
         fun accountWillChange(fromHome: Boolean)
         fun accountActivated()
         fun accountChangeAborted()
-        fun wideLayoutChanged()
         fun removeScreenFromStack()
 
         fun pop()
@@ -285,10 +284,6 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
 
             WalletEvent.AssetsAndActivityDataUpdated -> {
                 dataUpdated()
-            }
-
-            WalletEvent.WideLayoutChanged -> {
-                delegate.get()?.wideLayoutChanged()
             }
 
             WalletEvent.NetworkConnected -> {

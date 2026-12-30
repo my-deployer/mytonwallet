@@ -90,6 +90,7 @@ struct TokenSendFlow: Sendable {
                 allowGasless: false
             )
         )
+        try handleDraftError(draft)
         return draft.explainedFee
     }
 

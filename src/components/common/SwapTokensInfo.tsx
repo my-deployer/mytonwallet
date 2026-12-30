@@ -25,11 +25,13 @@ interface OwnProps {
   tokenOut?: UserSwapToken | ApiSwapAsset | ApiToken;
   amountOut?: string;
   isError?: boolean;
+  /** The swap is not made yet, so the amounts are what it is expected to swap */
+  isEstimated?: boolean;
   onTokenClick?: (tokenId: string) => void;
 }
 
 function SwapTokensInfo({
-  isSensitiveDataHidden, tokenIn, amountIn, tokenOut, amountOut, isError = false, onTokenClick,
+  isSensitiveDataHidden, tokenIn, amountIn, tokenOut, amountOut, isError = false, isEstimated, onTokenClick,
 }: OwnProps) {
   const lang = useLang();
 
@@ -45,7 +47,13 @@ function SwapTokensInfo({
     amount = '0',
     isReceived = false,
   ) {
-    const amountWithSign = isReceived ? amount : `-${Math.abs(Number(amount)).toString()}`;
+    const amountWithSign = isReceived || isEstimated ? amount : `-${Math.abs(Number(amount)).toString()}`;
+    const formattedAmount = formatCurrencyExtended(
+      amountWithSign,
+      token?.symbol ?? '',
+      isEstimated,
+      getAssetAmountFractionDigits(token ?? {}, Math.abs(Number(amountWithSign))),
+    );
     const isClickable = Boolean(onTokenClick && token?.tokenId);
 
     return (
@@ -53,7 +61,7 @@ function SwapTokensInfo({
         className={buildClassName(
           styles.infoRow,
           !token && styles.noIcon,
-          isReceived && styles.noCurrency,
+          (isReceived || isEstimated) && styles.noCurrency,
           isClickable && styles.clickable,
         )}
         onClick={isClickable ? () => handleTokenClick(token) : undefined}
@@ -84,15 +92,10 @@ function SwapTokensInfo({
             isError && styles.infoRowAmountError,
           )}
         >
-          {formatCurrencyExtended(
-            amountWithSign,
-            token?.symbol ?? '',
-            false,
-            getAssetAmountFractionDigits(token ?? {}, Math.abs(Number(amountWithSign))),
-          )}
+          {isEstimated ? `≈ ${formattedAmount}` : formattedAmount}
         </SensitiveData>
         <span className={styles.infoRowChain}>{getChainNetworkName(token?.chain)}</span>
-        {!isReceived && renderCurrency(
+        {!isReceived && !isEstimated && renderCurrency(
           Math.abs(Number(amountIn)).toString(),
           Math.abs(Number(amountOut)).toString(),
           tokenIn,

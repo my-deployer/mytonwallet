@@ -90,6 +90,20 @@ struct SwapEstimatePipelineTests {
 
     @Test
     @MainActor
+    func `closed DEX swaps disable buy amount input`() {
+        for chain in [ApiChain.ton, .ethereum] {
+            let mode = resolveBuyAmountInputMode(
+                swapType: .onChain,
+                sellingChain: chain,
+                isDexRestricted: true
+            )
+
+            #expect(mode == .disabled)
+        }
+    }
+
+    @Test
+    @MainActor
     func `Solana on chain swaps disable buy amount input`() {
         let mode = resolveBuyAmountInputMode(
             swapType: .onChain,

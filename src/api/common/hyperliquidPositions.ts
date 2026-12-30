@@ -143,6 +143,7 @@ async function readDexBooks(address: string, read: HyperliquidInfoRead): Promise
   const dexes = read.source
     ? await refreshHyperliquidDexNames(address, read)
     : listPerpsDexes(await getPerpsTradingAssets());
+  if (!dexes) throw new Error('PerpsIncompleteData');
 
   async function readBook(dex: string) {
     if (dex || !refresh) return postHyperliquidInfo(clearinghouseBody(address, dex), read);
@@ -243,8 +244,9 @@ export async function readStreamedHyperliquidPositions(address: string, order?: 
   try {
     const listed = listPerpsDexes(await getPerpsTradingAssets());
     const frames = order && !initial.isCurrent() ? getHyperliquidAccountFrames(address, true) : initial;
-    if (!frames?.isCurrent() || !listed.every((dex) => frames.books.has(dex))) return undefined;
+    if (!frames?.isCurrent() || listed?.some((dex) => !frames.books.has(dex))) return undefined;
     const dexes = order ? [...frames.books.keys()] : listed;
+    if (!dexes) return undefined;
     const mode = frames.readMode();
     const caller = 'readStreamedHyperliquidPositions';
     // The first push can omit a DEX that the wallet does not list. Read only the missing books.
@@ -298,8 +300,11 @@ async function resolveHyperliquidPositions(
   });
 }
 
-function listPerpsDexes(assets: ApiPerpsGetAssetsResult): string[] {
-  const dexes = new Set((assets.assetsByChain.hyperliquid ?? []).map((asset) => asset.dex));
+function listPerpsDexes(assets: ApiPerpsGetAssetsResult): string[] | undefined {
+  const markets = assets.assetsByChain.hyperliquid;
+  // Only an explicit list tells us which books the portfolio must cover beyond the native one
+  if (!markets) return undefined;
+  const dexes = new Set(markets.map((asset) => asset.dex));
   dexes.add('');
   return [...dexes].sort((left, right) => left.localeCompare(right));
 }

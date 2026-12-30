@@ -14,7 +14,8 @@ import { createPose, GlassPose } from '../glass/pose';
 import { giveWay } from '../glass/slices';
 import { createSnowbank } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
-import { createFlag } from './flag';
+import { inWorkshop } from '../glass/workshop';
+import { createFlag, makeFlagParts } from './flag';
 import {
   BANK_PLACE, createMountain, CREST_RISE, FOOT_HEIGHT, MOUNTAIN_BANK, RIDGE_REACH,
 } from './mountain';
@@ -64,6 +65,12 @@ const GLINT_PERIOD = 3.2;
 const GLINT_DURATION = 1.3;
 const SPARK_COUNT = 12;
 
+const makeParts = inWorkshop('peak', async (points: Vec2[]) => ({
+  mountain: await createMountain(points),
+  flag: makeFlagParts(),
+  bank: await createSnowbank(MOUNTAIN_BANK),
+}));
+
 /**
  * The year's balance as the ridge of a mountain of ice and snow, which turns slowly to and fro: spurs run down from it
  * on all sides, and a line of light runs along it to the flag on its summit
@@ -71,13 +78,12 @@ const SPARK_COUNT = 12;
 export async function createPeakArtwork(typesetter: GlassTypesetter, {
   points, title, amount, format, logo,
 }: PeakOptions): Promise<GlassArtwork> {
-  const { line, ice, snow } = await createMountain(points);
+  const { mountain: { line, ice, snow }, flag: flagParts, bank } = await makeParts(points);
   const last = line.length - 1;
   const summitIndex = line.reduce((highest, [, y], index) => (y > line[highest][1] ? index : highest), 0);
   const summit = line[summitIndex];
   const summitStart = getPassingTime(summitIndex / last);
-  const flag = createFlag(summit[0] > RIDGE_REACH * LEFT_FLAG_SHARE ? -1 : 1, logo);
-  const bank = await createSnowbank(MOUNTAIN_BANK);
+  const flag = createFlag(flagParts, summit[0] > RIDGE_REACH * LEFT_FLAG_SHARE ? -1 : 1, logo);
   await giveWay();
   const number = new GlassCounter(typesetter, {
     title, value: amount, isAmount: true, format,

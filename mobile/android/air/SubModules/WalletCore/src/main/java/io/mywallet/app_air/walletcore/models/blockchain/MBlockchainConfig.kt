@@ -1,5 +1,6 @@
 package io.mywallet.app_air.walletcore.models.blockchain
 
+import io.mywallet.app_air.walletcontext.helpers.DNSHelpers
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.MYCOIN_TESTNET_TOKEN_ID
 import io.mywallet.app_air.walletcore.MYCOIN_TOKEN_ID
@@ -100,7 +101,11 @@ interface MBlockchainConfig {
 
     /** One text for every spelling of [address], such as an EVM address in another case, to compare addresses by */
     fun addressKey(address: String): String = normalizeAddress(address)
-    fun isValidDNS(address: String): Boolean = false
+
+    /** The chains of the Ethereum standard share the domains of Ethereum Name Service */
+    fun isValidDNS(address: String): Boolean =
+        chainStandard == "ethereum" && DNSHelpers.isEnsDomain(address)
+
     fun idToTxHash(id: String?): String? = null
 
     fun transactionExplorers(): List<MBlockchainExplorer>

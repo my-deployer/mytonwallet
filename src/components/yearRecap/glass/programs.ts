@@ -17,6 +17,7 @@ import lineVertex from './shaders/line.vert?raw';
 import matt from './shaders/matt.glsl?raw';
 import needlesFragment from './shaders/needles.frag?raw';
 import needlesVertex from './shaders/needles.vert?raw';
+import reuseFragment from './shaders/reuse.frag?raw';
 import shadeFragment from './shaders/shade.frag?raw';
 import sheetVertex from './shaders/sheet.vert?raw';
 import skyFragment from './shaders/sky.frag?raw';
@@ -38,6 +39,8 @@ const VERSION = '#version 300 es';
 const SOURCES = {
   sky: [[stage, skyVertex], [stage, sky, skyFragment]],
   body: [[stage, body, drift, bodyVertex], [stage, body, sky, hash, drift, matt, bodyFragment]],
+  solid: [[stage, body, drift, bodyVertex], ['#define SOLID', stage, body, sky, hash, drift, matt, bodyFragment]],
+  reuse: [[stage, body, drift, bodyVertex], [stage, body, sky, reuseFragment]],
   needles: [[stage, body, matt, needlesVertex], [stage, body, matt, needlesFragment]],
   figure: [[stage, figure, figureVertex], [stage, figure, figureFragment]],
   light: [[stage, lightVertex], [stage, flake, lightFragment]],
@@ -51,8 +54,11 @@ const SOURCES = {
 /** The places of the uniform blocks */
 export const BLOCK_BINDINGS = { Stage: 0, Body: 1, Figure: 2 };
 
-export function createPrograms(gl: WebGL2RenderingContext) {
-  // All of them are sent to the driver before any is waited for, so that it can compile them side by side
+/** Sends all the programs to the driver, which compiles them side by side while the page goes on */
+export function compilePrograms(gl: WebGL2RenderingContext) {
+  const extension = gl.getExtension('KHR_parallel_shader_compile') as {
+    COMPLETION_STATUS_KHR: GLenum;
+  } | null;
   const pending = Object.entries(SOURCES).map(([name, [vertex, fragment]]) => {
     const program = gl.createProgram();
     const shaders = ([[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const).map(([type, parts]) => {
@@ -68,7 +74,11 @@ export function createPrograms(gl: WebGL2RenderingContext) {
     return { name, program, shaders };
   });
 
-  return Object.fromEntries(pending.map(({ name, program, shaders }) => {
+  const getIsReady = extension ? () => pending.every(({ program }) => (
+    gl.getProgramParameter(program, extension.COMPLETION_STATUS_KHR)
+  )) : undefined;
+  // Waits for those that are not ready
+  const finish = () => Object.fromEntries(pending.map(({ name, program, shaders }) => {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       const log = [...shaders.map((shader) => gl.getShaderInfoLog(shader)), gl.getProgramInfoLog(program)];
       throw new Error(`Shader ${name} failed: ${log.filter(Boolean).join('\n')}`);
@@ -89,4 +99,6 @@ export function createPrograms(gl: WebGL2RenderingContext) {
 
     return [name, { program, getLocation }];
   })) as Record<GlassProgramName, GlassProgram>;
+
+  return { getIsReady, finish };
 }

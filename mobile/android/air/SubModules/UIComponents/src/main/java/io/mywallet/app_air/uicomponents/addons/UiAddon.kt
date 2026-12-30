@@ -3,6 +3,7 @@ package io.mywallet.app_air.uicomponents.addons
 import android.content.Context
 import android.view.View
 import androidx.annotation.DrawableRes
+import androidx.annotation.RawRes
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.widgets.WCell
@@ -50,6 +51,8 @@ class AddonTab(
     val labelKey: String,
     val testViewId: Int?,
     @DrawableRes val menuIconRes: Int,
+    /** A Lottie animation of [menuIconRes], played each time the tab's row in the menu becomes active */
+    @RawRes val menuAnimationRes: Int?,
     val menuSubtitleKey: String,
     /** Its place in the default order: right after the first of these */
     val precedingTabIds: List<String>,

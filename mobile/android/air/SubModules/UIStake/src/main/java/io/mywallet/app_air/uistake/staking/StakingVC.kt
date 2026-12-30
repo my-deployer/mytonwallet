@@ -383,10 +383,7 @@ class StakingVC(
             toEndPx(stakeButton, 20.dp + systemBarEndInset)
             toBottomPx(
                 stakeButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+                20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
             )
 
             topToTop(
@@ -871,25 +868,28 @@ class StakingVC(
 
     override fun insetsUpdated() {
         super.insetsUpdated()
+        val stakeButtonBottomMargin =
+            20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
+        val obscuredBottom = max(
+            stakeButtonBottomMargin +
+                ViewConstants.BLOCK_RADIUS.dp.roundToInt() +
+                stakeButton.buttonHeight,
+            navigationController?.imeInsetBottom ?: 0
+        )
         linearLayout.setPaddingRelative(
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset,
             0,
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
-            0
-        )
-        val stakeButtonBottomMargin = 20.dp + max(
-            (navigationController?.getSystemBars()?.bottom ?: 0),
-            (navigationController?.imeInsetBottom ?: 0)
+            obscuredBottom
         )
         scrollView.setPadding(
             0,
             (navigationController?.getSystemBars()?.top ?: 0) + WNavigationBar.DEFAULT_HEIGHT.dp,
             0,
-            stakeButtonBottomMargin +
-                ViewConstants.BLOCK_RADIUS.dp.roundToInt() +
-                stakeButton.buttonHeight
+            0
         )
         scrollView.clipToPadding = false
+        scrollView.bottomObscuredInset = obscuredBottom
         // Solid below the opaque button, so content scrolled past its bottom edge stays hidden
         bottomReversedCornerViewUpsideDown.gradientFadeEndY = stakeButtonBottomMargin.toFloat()
         view.setConstraints {

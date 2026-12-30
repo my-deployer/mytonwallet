@@ -246,7 +246,10 @@ class NeedleBed {
       indexCount += (sides - 1) * (6 * (rings - 1) + 3);
     }
     const vertices = new Float32Array(vertexCount * NUMBERS_PER_VERTEX);
-    const indices = new Uint32Array(indexCount);
+    // After the needles as they are, the same ones without the relief across them, which is enough for their shadows
+    const flatCount = this.needles.reduce((sum, { isDeep }) => sum + (isDeep ? 9 : 15), 0);
+    const indices = new Uint32Array(indexCount + flatCount);
+    let flatIndex = indexCount;
     let vertex = 0;
     let index = 0;
 
@@ -257,6 +260,14 @@ class NeedleBed {
 
       const sides = section.length;
       const tip = vertex + outline.length * sides;
+      let right = vertex;
+      for (; right + sides < tip; right += sides) {
+        const left = right + sides - 1;
+        indices.set([left, right, left + sides, right, right + sides, left + sides], flatIndex);
+        flatIndex += 6;
+      }
+      indices.set([right + sides - 1, right, tip], flatIndex);
+      flatIndex += 3;
       for (let side = 0; side < sides - 1; side++) {
         let a = vertex + side + 1;
         let b = vertex + side;
@@ -282,7 +293,11 @@ class NeedleBed {
       return { start, count: index - start };
     });
 
-    return buildMesh(vertices, indices, sectors);
+    return {
+      ...buildMesh(vertices, indices, sectors),
+      count: indexCount,
+      levels: [{ start: indexCount, count: flatCount, shift: this.size[1] / 2 }],
+    };
   }
 
   private splitIntoSectors() {

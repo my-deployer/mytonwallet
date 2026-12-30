@@ -1,4 +1,4 @@
-import type { ApiActivity, ApiSwapActivity, ApiTransactionActivity } from '../../types';
+import type { ApiActivity, ApiSwapActivity, ApiSwapRouteSummary, ApiTransactionActivity } from '../../types';
 
 import {
   activitiesFromActionsPage,
@@ -255,6 +255,25 @@ describe('preserveActivityStatusProgress for a DEX summary settled by its chain 
 
     expect(preserveActivityStatusProgress(settled, withSameLegs)).toBe(withSameLegs);
     expect(preserveActivityStatusProgress(settled, withAnotherLeg)).toBe(withAnotherLeg);
+  });
+
+  it('learns from an earlier view of it what became of the route it belongs to', () => {
+    const inProgress = swapActivity({ status: 'pendingTrusted', shouldHide: undefined });
+    const hiddenHop = { ...settled, networkFee: '0.04', routeSwapId: 'first-hop', shouldHide: true };
+
+    // The route stopped, so its hop is a swap of its own again, with the settlement it had
+    expect(preserveActivityStatusProgress(hiddenHop, inProgress)).toEqual({
+      ...settled, networkFee: '0.04', routeSwapId: undefined, shouldHide: undefined,
+    });
+
+    const route = { operationId: 'route-1', revision: 2, state: 'running' as const, toAmount: '5', hops: [] };
+    const stopped = { ...route, revision: 3, state: 'stopped' as const };
+    expect(preserveActivityStatusProgress({ ...settled, route }, { ...inProgress, route: stopped })).toEqual({
+      ...settled, route: stopped,
+    });
+    expect(preserveActivityStatusProgress({ ...settled, route: stopped }, { ...inProgress, route })).toEqual({
+      ...settled, route: stopped,
+    });
   });
 
   it('gives way to the raw actions of a route that failed in part', () => {
@@ -1342,5 +1361,172 @@ describe('LayerZero settlement', () => {
     const projected = projectSwapActivities([sourceLeg], [backendRow], { fromTime: 0, toTime: NOW });
     expect(idsWithStatus(visible(projected))).toEqual([[backendRow.id, 'pendingTrusted']]);
     expect((visible(projected)[0] as ApiSwapActivity).toAmount).toBe(backendRow.toAmount);
+  });
+});
+
+describe('swap route', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const traceHash = `0x${'a'.repeat(64)}`;
+  /** DUST -> TON -> SOL -> PUMP, its first hop delivered and the second one under way */
+  const swapRoute = (overrides: Partial<ApiSwapRouteSummary> = {}): ApiSwapRouteSummary => ({
+    operationId: 'route-1',
+    revision: 5,
+    state: 'running',
+    toAmount: '353.8',
+    hops: [
+      { from: 'ton:dust', to: 'ton:native', state: 'done', fromAmount: '1000', toAmount: '20.14', swapId: '101' },
+      {
+        from: 'ton:native', to: 'solana:native', state: 'running', fromAmount: '19.64', toAmount: '0.4', swapId: '102',
+      },
+      { from: 'solana:native', to: 'solana:pump', state: 'waiting', fromAmount: '0.39', toAmount: '353.8' },
+    ],
+    ...overrides,
+  });
+  const carrierRow = (overrides: Partial<ApiSwapActivity> = {}) => swapActivity({
+    id: '101::backend-swap', status: 'completed', timestamp: NOW - DAY, hashes: [traceHash], route: swapRoute(),
+    ...overrides,
+  });
+  const hopRow = (overrides: Partial<ApiSwapActivity> = {}) => swapActivity({
+    id: '102::backend-swap', status: 'pendingTrusted', routeSwapId: '101', ...overrides,
+  });
+  const routeOf = (activity: ApiActivity | undefined) => (activity as ApiSwapActivity).route;
+
+  it('keeps the later revision of the route, whichever row is the newer otherwise', () => {
+    const later = swapRoute({ revision: 7, state: 'completed' });
+
+    // The row read before the route moved on brings the newer status of its swap
+    expect(preserveActivityStatusProgress(
+      carrierRow({ status: 'pendingTrusted', route: later }), carrierRow({ status: 'completed' }),
+    )).toMatchObject({ status: 'completed', route: { revision: 7, state: 'completed' } });
+    expect(preserveActivityStatusProgress(
+      carrierRow({ status: 'completed' }), carrierRow({ status: 'pendingTrusted', route: later }),
+    )).toMatchObject({ status: 'completed', route: { revision: 7, state: 'completed' } });
+    expect(preserveActivityStatusProgress(carrierRow(), carrierRow({ route: undefined }))).toMatchObject({
+      route: { revision: 5 },
+    });
+    expect(routeOf(uniqueSwapRows([carrierRow(), carrierRow({ route: later })])[0])).toEqual(later);
+  });
+
+  it('drops the route of a swap given up for another, which carries it on', () => {
+    const replaced = preserveActivityStatusProgress(carrierRow(), carrierRow({ route: undefined, isReplaced: true }));
+
+    expect(routeOf(replaced)).toBe(undefined);
+  });
+
+  it('hides the later hops under the row that carries the route, and shows them once it stopped', () => {
+    const shown = projectSwapActivities([], [carrierRow(), hopRow()], { fromTime: 0, toTime: NOW });
+    expect(ids(visible(shown))).toEqual(['101::backend-swap']);
+    expect(hiddenIds(shown)).toEqual(['102::backend-swap']);
+
+    const update = reconcileActivityUpdate(shown, [
+      carrierRow({ route: swapRoute({ revision: 6, state: 'stopped' }) }),
+      hopRow({ status: 'failed', routeSwapId: undefined }),
+    ]);
+    expect(idsWithStatus(visible(update.confirmedActivities))).toEqual([
+      ['101::backend-swap', 'completed'], ['102::backend-swap', 'failed'],
+    ]);
+  });
+
+  it('shows a later hop whose row was read before the route stopped, as nothing reads it again', () => {
+    const stopped = carrierRow({ route: swapRoute({ revision: 6, state: 'stopped' }) });
+    const staleHop = hopRow({ status: 'failed' });
+
+    const shown = projectSwapActivities([], [stopped, staleHop], { fromTime: 0, toTime: NOW });
+
+    expect(ids(visible(shown)).sort()).toEqual(['101::backend-swap', '102::backend-swap']);
+    expect((shown.find(({ id }) => id === staleHop.id) as ApiSwapActivity).routeSwapId).toBeUndefined();
+  });
+
+  it.each([false, true])('keeps a hop shown when rows read before the stop come later (%s)', (isProjectedByBackend) => {
+    const stopped = carrierRow({ route: swapRoute({ revision: 6, state: 'stopped' }) });
+    const held = projectSwapActivities(
+      [], [stopped, hopRow({ status: 'failed', routeSwapId: undefined })], { fromTime: 0, toTime: NOW },
+    );
+
+    const update = reconcileActivityUpdate(
+      held, [carrierRow(), hopRow({ status: 'failed', shouldHide: true })], undefined, [], { isProjectedByBackend },
+    );
+
+    expect(hiddenIds(update.confirmedActivities)).toEqual([]);
+    expect(routeOf(update.confirmedActivities.find(({ id }) => id === stopped.id))).toMatchObject({ state: 'stopped' });
+  });
+
+  it('emits the row that carries the route with any of its later hops, from outside the window too', () => {
+    const window = { fromTime: NOW - 1000, toTime: NOW };
+
+    expect(ids(projectSwapActivities([], [hopRow(), carrierRow()], window))).toEqual([
+      '102::backend-swap', '101::backend-swap',
+    ]);
+    expect(projectSwapActivities([], [carrierRow()], window)).toEqual([]);
+  });
+
+  it('keeps the row of the route when a part of its first swap failed and the route went on', () => {
+    const leg = swapActivity({ id: traceHash, status: 'completed', externalMsgHashNorm: traceHash });
+    const failedPart = transactionActivity({
+      id: `${traceHash}:1`, status: 'completed', type: 'bounced', externalMsgHashNorm: traceHash,
+    });
+    const project = (route: ApiSwapRouteSummary) => (
+      projectSwapActivities([leg, failedPart], [carrierRow({ route })], { fromTime: 0, toTime: NOW })
+    );
+
+    expect(ids(visible(project(swapRoute())))).toEqual(['101::backend-swap']);
+    // Until the hop is known to have delivered, and once the route stopped, it is a swap that failed in part
+    const [firstHop, ...laterHops] = swapRoute().hops;
+    const undecided = swapRoute({ hops: [{ ...firstHop, state: 'running' }, ...laterHops] });
+    for (const route of [undecided, swapRoute({ state: 'stopped' })]) {
+      expect(hiddenIds(project(route))).toEqual(['101::backend-swap']);
+    }
+  });
+
+  it('shows what the chain tells of a first swap the history took for unsent, once the route stopped', () => {
+    const action = swapActivity({ id: traceHash, status: 'completed', externalMsgHashNorm: traceHash });
+    const unsent = carrierRow({
+      status: 'expired', hashes: [], isReplaced: true, shouldHide: true, route: swapRoute({ state: 'stopped' }),
+    });
+    // Only this row knows the hash, as the report of it was lost
+    const local = carrierRow({ id: '101::local', status: 'pendingTrusted' });
+
+    const projected = projectSwapActivities([action], uniqueSwapRows([unsent, local]), { fromTime: 0, toTime: NOW });
+
+    expect(ids(visible(projected))).toEqual([traceHash]);
+  });
+
+  it('keeps the actions of a later hop that failed in part under it while the route went on', () => {
+    const leg = swapActivity({ id: traceHash, status: 'completed', externalMsgHashNorm: traceHash });
+    const failedPart = transactionActivity({
+      id: `${traceHash}:1`, status: 'completed', type: 'bounced', externalMsgHashNorm: traceHash,
+    });
+    const [firstHop, secondHop, lastHop] = swapRoute().hops;
+    const project = (state: 'running' | 'done', overrides: Partial<ApiSwapRouteSummary> = {}) => (
+      projectSwapActivities([leg, failedPart], [
+        carrierRow({
+          hashes: [], route: swapRoute({ hops: [firstHop, { ...secondHop, state }, lastHop], ...overrides }),
+        }),
+        hopRow({ status: 'completed', hashes: [traceHash] }),
+      ], { fromTime: 0, toTime: NOW })
+    );
+
+    expect(ids(visible(project('done')))).toEqual(['101::backend-swap']);
+    expect(ids(visible(project('done', { state: 'completed' })))).toEqual(['101::backend-swap']);
+    // Until the hop is known to have delivered, and once the route stopped, it is a swap that failed in part
+    for (const projected of [project('running'), project('done', { state: 'stopped' })]) {
+      expect(hiddenIds(projected)).toEqual(['102::backend-swap']);
+    }
+  });
+
+  it('hands the route of the local row over to the backend row that replaces it, until that one has its own', () => {
+    const local = carrierRow({
+      id: '101::local', status: 'pendingTrusted', route: swapRoute({ revision: 0 }),
+      extra: { reconciliation: {
+        operationId: 'swap:101', sourceActionIds: ['101::local'], hiddenSourceActionIds: [], reason: 'local-intent',
+      } },
+    });
+
+    const answeredEarly = reconcileActivityUpdate([local], [carrierRow({ route: undefined })]);
+    expect(answeredEarly.replacedIds).toEqual({ '101::local': '101::backend-swap' });
+    expect(routeOf(answeredEarly.confirmedActivities[0])).toMatchObject({ revision: 0 });
+
+    const answered = reconcileActivityUpdate([local], [carrierRow()]);
+    expect(routeOf(answered.confirmedActivities[0])).toMatchObject({ revision: 5 });
   });
 });

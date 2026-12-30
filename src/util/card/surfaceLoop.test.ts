@@ -194,3 +194,23 @@ it('draws one still frame for a card that starts while the app is in the backgro
   expect(loop.isPresented).toBe(true);
   expect(callbacks.size).toBe(0);
 });
+
+it('keeps drawing a moving card that left the screen and came back within one notification', async () => {
+  let notify: (entries: { isIntersecting: boolean }[]) => void;
+  jest.spyOn(window, 'IntersectionObserver').mockImplementation((callback) => {
+    notify = callback as unknown as typeof notify;
+
+    return { observe: jest.fn(), disconnect: jest.fn() } as unknown as IntersectionObserver;
+  });
+  mockRenderer();
+  await start(false, true);
+  frame();
+
+  notify!([{ isIntersecting: false }, { isIntersecting: true }]);
+  frame();
+  expect(callbacks.size).toBe(1);
+
+  notify!([{ isIntersecting: true }, { isIntersecting: false }]);
+  frame();
+  expect(callbacks.size).toBe(0);
+});

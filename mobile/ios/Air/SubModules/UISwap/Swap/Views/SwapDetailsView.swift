@@ -15,8 +15,9 @@ private let swapDetailsInfoButtonOffset = CGSize(width: 0, height: 1.333)
     
     private var inputModel: SwapInputModel
     
+    /// A price impact past the limit, which marks its row; a rate above the market is no price impact
     var displayImpactWarning: Double? {
-        if let impact = displayEstimate?.impact, impact > MAX_PRICE_IMPACT_VALUE {
+        if let impact = displayEstimate?.knownImpact, impact > MAX_PRICE_IMPACT_VALUE {
             return impact
         }
         return nil

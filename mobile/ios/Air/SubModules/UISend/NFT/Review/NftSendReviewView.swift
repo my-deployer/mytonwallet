@@ -22,7 +22,9 @@ struct NftSendReviewView: View {
                     SendRecipientReviewSection(
                         accountContext: accountContext,
                         addressViewModel: state.addressViewModel,
-                        isScam: state.isScamRecipient
+                        isScam: state.isScamRecipient,
+                        chain: state.chain,
+                        domainAddressChain: state.domainAddressChain
                     )
                 }
                 NftSendFeeReviewSection(
@@ -52,6 +54,7 @@ private struct NftSendReviewState {
     let isFeeError: Bool
     let addressViewModel: AddressViewModel
     let isScamRecipient: Bool
+    let domainAddressChain: ApiChain?
     let comment: String
     let isPayloadAvailable: Bool
 
@@ -68,6 +71,7 @@ private struct NftSendReviewState {
             isFeeError = false
             addressViewModel = confirmed.addressViewModel
             isScamRecipient = confirmed.isScamRecipient
+            domainAddressChain = confirmed.domainAddressChain
             comment = confirmed.submission.comment ?? ""
             isPayloadAvailable =
                 confirmed.isTransferPayloadAvailable
@@ -79,6 +83,7 @@ private struct NftSendReviewState {
             isFeeError = model.hasInsufficientBalanceError
             addressViewModel = model.addressViewModel
             isScamRecipient = model.isScamRecipient
+            domainAddressChain = model.domainAddressChain
             comment = model.comment
             isPayloadAvailable =
                 model.isTransferPayloadAvailable

@@ -5,6 +5,7 @@ import type {
 } from '../types';
 import type { PerpsOrderRouteHandoff } from './perpsTrading';
 
+import { Big } from '../../lib/big.js';
 import { fetchWithTimeout } from '../../util/fetch';
 import chains from '../chains';
 import { fetchStoredAccount } from '../common/accounts';
@@ -90,22 +91,25 @@ const DUST = 'ton:EQBlqsm144Dq6SjbPI4jjZvA1hqTIP3CvHovbIfW_t-SCALE';
 const BTC = 'hyperliquid:hl:BTC';
 const ADDRESSES = { ton: 'EQton', ethereum: '0xFutures' };
 const BUILD = { id: 'swap-1', chain: 'ton', transfers: [{ toAddress: 'EQrouter', amount: '1', payload: '' }] };
-const ORDER = { assetId: BTC, side: 'long' as const, leverage: 5, price: '100000' };
+const ORDER = { assetId: BTC, side: 'long' as const, leverage: 5, price: '100000', minAmount: '10' };
 
-/** 1000 DUST quoted at 20 TON on a DEX, at least 19.8, of which 0.5 TON stays for the gas of the deposit */
+/**
+ * 1000 DUST quoted at 20 TON on a DEX, of which 0.5 TON stays for the gas of the deposit. Of the 5% of slippage the
+ * deposit takes 1%, so the order gets at least 95/99 of the 19.5 TON left
+ */
 const quote: ApiFuturesRouteQuote = {
   routeId: '11111111-2222-4333-8444-555555555555',
   expiresAt: NOW + 120_000,
   fromAmount: '1000',
   toAmount: '20',
-  toMinAmount: '19.602',
+  toMinAmount: '19.212121213',
   impact: 0.2,
   networkFeeByChain: { ton: '0.3' },
   gasReserves: { ton: '0.5' },
-  slippage: 1,
+  slippage: 5,
   hops: [{ from: DUST, to: 'ton:native', estimate: dexEstimate('1000'), gasReserve: '0.5' }],
   spendAmount: '19.5',
-  spendMinAmount: '19.102',
+  spendMinAmount: '18.712121213',
 };
 
 /** 5 TON before the swap, which then delivers 19.9 and takes 0.2 of gas */
@@ -120,12 +124,19 @@ const updates: ApiUpdate[] = [];
 /** How the run of the open the app starts ends, which a test settles: with the error it failed with, or none */
 let handoffs: (PerpsOrderRouteHandoff & { operationId: string; settle: (error?: string | Error) => void })[];
 
-function dexEstimate(fromAmount: string) {
+function dexEstimate(fromAmount: string, toAmount = '20', toMinAmount = '19') {
   return {
-    route: 'dex' as const, from: DUST, to: 'ton:native', fromAmount, toAmount: '20', toMinAmount: '19.8', impact: 0.1,
+    route: 'dex' as const, from: DUST, to: 'ton:native', fromAmount, toAmount, toMinAmount, impact: 0.1,
     dexRouterLabel: 'stonfi' as never, dieselStatus: 'not-available' as const, networkFee: '0.3', realNetworkFee: '0.2',
     swapFee: '0.1', swapFeePercent: 0.1, ourFee: '0.875', ourFeePercent: 0.875,
   };
+}
+
+/** The DEX quotes the swap at `toAmount` now, and holds the slippage asked for */
+function quoteSwapAt(toAmount: string) {
+  jest.mocked(swapEstimate).mockImplementation((_accountId, { fromAmount, slippage }) => Promise.resolve(
+    dexEstimate(fromAmount!, toAmount, Big(toAmount).times(100 - slippage!).div(100).toFixed()),
+  ));
 }
 
 function respond(status: number, body: unknown) {
@@ -144,7 +155,9 @@ function setView(
       id: step, actor: step.endsWith('Result') ? 'backend' : 'client', state: steps[step] ?? 'pending',
     })) as ApiOperationView['steps'],
     data: {
-      route: { from: DUST, to: 'ton:native', fromAmount: '1000', toAmount: '20', toMinAmount: '19.602', slippage: 1 },
+      route: {
+        from: DUST, to: 'ton:native', fromAmount: '1000', toAmount: '20', toMinAmount: '19.212121213', slippage: 5,
+      },
       addresses: ADDRESSES,
       hops: [{
         from: DUST, to: 'ton:native', fromChain: 'ton', toChain: 'ton', toDecimals: 9, isToNative: true,
@@ -234,7 +247,7 @@ function buildOrderRecord(
       deposit: { tokenId: 'ton:native', symbol: 'TON', amount: '19.4' },
       route: {
         operationId: routeId, from: { tokenId: DUST, symbol: 'DUST' }, to: { tokenId: 'ton:native', symbol: 'TON' },
-        fromAmount: '1000', toAmount: '20', toMinAmount: '19.602', receivedAmount: '19.9', price: '100000',
+        fromAmount: '1000', toAmount: '20', toMinAmount: '19.212121213', receivedAmount: '19.9', price: '100000',
         createdAt: NOW,
       },
     },
@@ -268,9 +281,7 @@ beforeEach(() => {
     }
     return Promise.resolve(quote);
   });
-  jest.mocked(swapEstimate).mockImplementation((_accountId, request) => (
-    Promise.resolve(dexEstimate(request.fromAmount!))
-  ));
+  quoteSwapAt('20');
   jest.mocked(swapBuildTransfer).mockImplementation((_accountId, _token, _request, claim) => {
     setView(claim!.id, { hop1: 'submitted', hop1Result: 'running' });
     return Promise.resolve(BUILD as never);
@@ -279,7 +290,7 @@ beforeEach(() => {
   jest.mocked(reservePerpsRouteOrder).mockResolvedValue({ price: '100000', release: () => {} });
   // The open is prepared at the reviewed price, and its run ends as the test settles it
   jest.mocked(perpsPrepareOrder).mockResolvedValue(
-    { id: 'quote-1', referencePrice: '100000', markPrice: '100000', openFromSwap: {} } as never,
+    { id: 'quote-1', referencePrice: '100000', markPrice: '100000', paymentAmount: '38', openFromSwap: {} } as never,
   );
   jest.mocked(executePerpsRouteOrder).mockImplementation((_accountId, _token, _quoteId, operationId, handoff) => (
     new Promise((resolve) => {
@@ -306,11 +317,11 @@ afterEach(() => {
 describe('futuresRouteOrderEstimate', () => {
   it('asks for the swap of the token with the wallet\'s addresses and native coins', async () => {
     const result = await futuresRouteOrderEstimate(accountId, {
-      from: DUST, fromAmount: '1000', slippage: 1, nativeBalances: { ton: '0.2' },
+      from: DUST, fromAmount: '1000', slippage: 5, nativeBalances: { ton: '0.2' },
     });
 
     expect(callBackendPost).toHaveBeenCalledWith('/perps/route/estimate', expect.objectContaining({
-      from: DUST, fromAmount: '1000', slippage: 1, historyAddress: 'EQton', addresses: ADDRESSES,
+      from: DUST, fromAmount: '1000', slippage: 5, historyAddress: 'EQton', addresses: ADDRESSES,
       nativeBalances: { ton: '0.2' },
     }), { isAllowBadRequest: true });
     expect(result).toEqual(quote);
@@ -328,10 +339,25 @@ describe('futuresRouteOrderEstimate', () => {
     ['to a token that is not the native coin', { hops: [{ ...quote.hops[0], to: 'ton:other' }] }],
     ['of more than asked', { fromAmount: '1001' }],
     ['with a negative gas reserve', { hops: [{ ...quote.hops[0], gasReserve: '-1' }] }],
-    ['whose gas reserve may take all it delivers', { hops: [{ ...quote.hops[0], gasReserve: '19.602' }] }],
+    ['whose gas reserve takes all it delivers', { hops: [{ ...quote.hops[0], gasReserve: '20' }] }],
   ])('offers no swap %s', async (_, change) => {
     jest.mocked(callBackendPost).mockResolvedValueOnce({ ...quote, ...change });
 
+    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 5 }))
+      .toEqual({ error: 'Pair not found' });
+  });
+
+  it('counts one slippage off the swap and the deposit, whatever the backend counted', async () => {
+    // Its own slippage for each: 5% twice for the swap, and what is left of that for the deposit
+    jest.mocked(callBackendPost).mockResolvedValueOnce({ ...quote, toMinAmount: '18.05', spendMinAmount: '17.55' });
+
+    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 5 }))
+      .toEqual(quote);
+    // The deposit of 18.712121213 TON credits the worth of 18.525 at least, which is 95% of 19.5
+    expect(Number(quote.spendMinAmount) * 0.99).toBeCloseTo(18.525, 8);
+  });
+
+  it('offers no swap with a slippage the deposit takes whole', async () => {
     expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 1 }))
       .toEqual({ error: 'Pair not found' });
   });
@@ -341,7 +367,7 @@ describe('futuresRouteOrderEstimate', () => {
       ...quote, toAmount: '40', toMinAmount: '39', spendAmount: '39.5', spendMinAmount: '38.5',
     });
 
-    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 1 }))
+    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 5 }))
       .toEqual(quote);
   });
 
@@ -350,7 +376,7 @@ describe('futuresRouteOrderEstimate', () => {
       { type: 'ledger', byChain: { ton: { address: 'EQton' } } } as never,
     );
 
-    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 1 }))
+    expect(await futuresRouteOrderEstimate(accountId, { from: DUST, fromAmount: '1000', slippage: 5 }))
       .toEqual({ error: 'Pair not found' });
     expect(callBackendPost).not.toHaveBeenCalled();
   });
@@ -375,9 +401,9 @@ describe('futuresRouteOrderStart', () => {
       steps: [{ id: 'swap', state: 'running' }, { id: 'deposit', state: 'pending' }, { id: 'trade', state: 'pending' }],
       route: {
         from: { tokenId: DUST, symbol: 'DUST' }, to: { tokenId: 'ton:native', symbol: 'TON' }, fromAmount: '1000',
-        toAmount: '20', toMinAmount: '19.602',
+        toAmount: '20', toMinAmount: '19.212121213',
       },
-      order: { ...ORDER, kind: 'open' },
+      order: { kind: 'open', assetId: BTC, side: 'long', leverage: 5, price: '100000' },
     });
   });
 
@@ -396,6 +422,13 @@ describe('futuresRouteOrderStart', () => {
     await expect(futuresRouteOrderStart(accountId, 'authorization', { ...quote, expiresAt: NOW - 1 }, ORDER))
       .rejects.toThrow('The quote has expired');
     expect(callBackendPost).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', '0'])('swaps nothing for an order whose least deposit is %p', async (minAmount) => {
+    await expect(futuresRouteOrderStart(accountId, 'authorization', quote, { ...ORDER, minAmount }))
+      .rejects.toThrow('PerpsReviewChanged');
+    expect(callBackendPost).not.toHaveBeenCalled();
+    expect(swapBuildTransfer).not.toHaveBeenCalled();
   });
 
   it('swaps nothing for an order that could not be sent after the swap', async () => {
@@ -431,6 +464,56 @@ describe('futuresRouteOrderStart', () => {
   });
 });
 
+describe('the swap before the order', () => {
+  it('is sent with the slippage the deposit does not take', async () => {
+    await start();
+
+    // 19.212121213 of 20 TON is 3.94% less
+    expect(jest.mocked(swapBuildTransfer).mock.calls.map(([, , request]) => request)).toEqual([
+      expect.objectContaining({ slippage: 3.83, toMinAmount: '19.234' }),
+    ]);
+  });
+
+  it('is not sent once its price leaves the deposit less than its part', async () => {
+    quoteSwapAt('19.21');
+    await start();
+
+    expect(swapBuildTransfer).not.toHaveBeenCalled();
+    expect(getReportedEvents()).toEqual([expect.objectContaining({
+      type: 'stepFailed', step: 'hop1', code: 'price_moved',
+    })]);
+  });
+
+  it.each([
+    ['with', '34.749'], ['without', undefined],
+  ])('goes as it was confirmed in an operation that gave the swap a slippage of its own, %s a least deposit', async (
+    _, minAmount,
+  ) => {
+    jest.mocked(swapEstimate).mockRejectedValueOnce(new Error('Failed to fetch'));
+    const id = await start();
+    // A record an earlier version kept
+    const { local } = saved.longOperations[id];
+    local.route.toMinAmount = '18.05';
+    delete local.confirmed.hops[0].floor;
+    local.order.minAmount = minAmount;
+    quoteSwapAt('19.21');
+    await jest.advanceTimersByTimeAsync(10_000);
+
+    expect(jest.mocked(swapBuildTransfer).mock.calls.map(([, , request]) => request)).toEqual([
+      expect.objectContaining({ slippage: 5, toMinAmount: '18.2495' }),
+    ]);
+
+    // Less than a new operation lets the order spend, and enough for the least this one was confirmed with
+    jest.mocked(perpsPrepareOrder).mockResolvedValue(
+      { id: 'quote-1', referencePrice: '100000', paymentAmount: '34.749', openFromSwap: {} } as never,
+    );
+    await deliverSwap(id, '17.55');
+
+    expect(handoffs).toHaveLength(1);
+    expect(getReportedEvents()).toEqual([]);
+  });
+});
+
 describe('the order', () => {
   it('opens for exactly what the swap left of the native coin, with a build that claims it', async () => {
     const id = await start();
@@ -453,7 +536,7 @@ describe('the order', () => {
     expect(getKeptAttempt(id)).toMatchObject({ attemptId: operationId });
     expect(route).toEqual({
       operationId: id, from: { tokenId: DUST, symbol: 'DUST' }, to: { tokenId: 'ton:native', symbol: 'TON' },
-      fromAmount: '1000', toAmount: '20', toMinAmount: '19.602', receivedAmount: '19.9', price: '100000',
+      fromAmount: '1000', toAmount: '20', toMinAmount: '19.212121213', receivedAmount: '19.9', price: '100000',
       createdAt: NOW,
     });
   });
@@ -553,12 +636,12 @@ describe('the order', () => {
   it('spends no more than the confirmed swap could deliver, whatever the view gives the order', async () => {
     const id = await start();
 
-    // 20 TON quoted with 1% of slippage: at most 20.4 TON, though 25 arrived
+    // 20 TON quoted with 5% of slippage: at most 22 TON, though 25 arrived
     tonAfter = 30_000_000_000n;
     await deliverSwap(id, '30');
 
     expect(jest.mocked(perpsPrepareOrder).mock.calls[0][1])
-      .toMatchObject({ amount: '40.8', depositFrom: { exactAmount: '20.4' } });
+      .toMatchObject({ amount: '44', depositFrom: { exactAmount: '22' } });
   });
 
   it('spends no more than arrived in the wallet, whatever the quote and the view say', async () => {
@@ -603,7 +686,7 @@ describe('the order', () => {
     const id = await start();
     // 5% of 100000 is 5000
     jest.mocked(perpsPrepareOrder).mockResolvedValue(
-      { id: 'quote-1', referencePrice: '105000.01', openFromSwap: {} } as never,
+      { id: 'quote-1', referencePrice: '105000.01', paymentAmount: '38', openFromSwap: {} } as never,
     );
 
     await deliverSwap(id);
@@ -617,7 +700,7 @@ describe('the order', () => {
   it('is sent at a price within the confirmed move', async () => {
     const id = await start();
     jest.mocked(perpsPrepareOrder).mockResolvedValue(
-      { id: 'quote-1', referencePrice: '95000', openFromSwap: {} } as never,
+      { id: 'quote-1', referencePrice: '95000', paymentAmount: '38', openFromSwap: {} } as never,
     );
 
     await deliverSwap(id);
@@ -637,7 +720,9 @@ describe('the order', () => {
   }) => {
     viewOrderSide = side;
     const id = await start({ side, slippage: 0.01 });
-    jest.mocked(perpsPrepareOrder).mockResolvedValue({ id: 'quote-1', referencePrice, openFromSwap: {} } as never);
+    jest.mocked(perpsPrepareOrder).mockResolvedValue(
+      { id: 'quote-1', referencePrice, paymentAmount: '38', openFromSwap: {} } as never,
+    );
 
     await deliverSwap(id);
 
@@ -955,7 +1040,7 @@ describe('one operation from the swap to the position', () => {
         updatedAt: NOW + 9000,
         route: {
           from: { tokenId: DUST, symbol: 'DUST' }, to: { tokenId: 'ton:native', symbol: 'TON' }, fromAmount: '1000',
-          toAmount: '20', toMinAmount: '19.602', receivedAmount: '19.9',
+          toAmount: '20', toMinAmount: '19.212121213', receivedAmount: '19.9',
         },
         order: {
           kind: 'open', assetId: BTC, side: 'long', leverage: 5, price: '100000', fromAmount: '19.4', amount: '38.5',

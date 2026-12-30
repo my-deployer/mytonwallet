@@ -1,4 +1,4 @@
-import type { ApiActivity } from '../types';
+import type { ApiActivity, ApiSwapActivity, ApiTransactionActivity } from '../types';
 
 import {
   ARC,
@@ -14,6 +14,7 @@ import {
   TONCOIN,
 } from '../../config';
 import { getChainByTokenId } from '../../util/tokens';
+import { makeRouteHopRow, makeRouteRow, ROUTE_STARTED_AT } from '../../../tests/helpers/swapRouteFixtures';
 import { fetchStoredAccount } from './accounts';
 import { callBackendPost } from './backend';
 import { getBackendConfigCache } from './cache';
@@ -129,6 +130,89 @@ describe('the swap the backend keeps for a Futures deposit', () => {
 
     expect(swapItemToActivity({ ...item, perpsDeposit: { activityId: 'activity-1' } } as any).shouldHide).toBe(true);
     expect(swapItemToActivity(item as any).shouldHide).toBeUndefined();
+  });
+});
+
+describe('the rows of a swap route', () => {
+  const SOL_ACTIVITY = {
+    id: 'jupiter-hash', kind: 'transaction', timestamp: ROUTE_STARTED_AT + 120_000, tokenId: 'solana:native',
+  } as ApiTransactionActivity;
+  /** SOL -> PUMP on Jupiter, the last hop, which the chain reports as `jupiter-hash` */
+  const lastHop = toItem(makeRouteHopRow({
+    id: '103::backend-swap', timestamp: SOL_ACTIVITY.timestamp - 1, from: 'solana:native', to: 'solana:pump',
+    hashes: ['jupiter-hash'], cex: undefined, cexLabel: undefined,
+  }));
+  const route = toItem(makeRouteRow());
+  /** An ordinary swap on Jupiter, made after the route */
+  const PLAIN_ACTIVITY = activity({ ...SOL_ACTIVITY, id: 'plain-hash', timestamp: SOL_ACTIVITY.timestamp + 1 });
+  const plain = {
+    ...lastHop, id: '900', timestamp: PLAIN_ACTIVITY.timestamp, hashes: ['plain-hash'], routeSwapId: undefined,
+  };
+
+  /** The row as the backend answers it, by the bare id */
+  function toItem({ id, kind, shouldHide, ...row }: ApiSwapActivity) {
+    return { ...row, id: id.split(':')[0] };
+  }
+
+  function answerHistory(items: AnyLiteral[]) {
+    jest.mocked(fetchStoredAccount).mockResolvedValue({
+      byChain: { ton: { address: 'EQ-history' }, solana: { address: 'solana-wallet' } },
+    } as never);
+    jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 2 } as never);
+    jest.mocked(callBackendPost).mockReset().mockImplementation((path) => (
+      Promise.resolve(path === '/swap/history/EQ-history' ? items : []) as never
+    ));
+  }
+
+  const summarize = (activities: ApiActivity[]) => activities.map(({ id, shouldHide }) => [id, Boolean(shouldHide)]);
+
+  it('have the tokens of the route by the ids of the wallet, and hide a hop', () => {
+    const { hops } = makeRouteRow().route!;
+    const wired = { ...route, route: { ...route.route!, hops: [{ ...hops[0], to: 'TON' }, hops[1]] } };
+
+    expect(swapItemToActivity(wired as any).route!.hops.map(({ from, to }) => [from, to])).toEqual([
+      ['ton:dust', 'ton:native'], ['ton:native', 'solana:native'],
+    ]);
+    expect(swapItemToActivity(lastHop as any).shouldHide).toBe(true);
+  });
+
+  it('are asked for on a chain whose other swaps show as the chain tells them', async () => {
+    answerHistory([plain, lastHop, route]);
+
+    const page = await swapReplaceActivities('0-mainnet', [PLAIN_ACTIVITY, SOL_ACTIVITY], 'solana:pump');
+
+    expect(callBackendPost).toHaveBeenCalledWith('/swap/history/EQ-history', expect.objectContaining({
+      asset: getSwapHistoryTokenFilter('solana:pump'), hashes: ['plain-hash', 'jupiter-hash'],
+    }), expect.any(Object));
+    expect(summarize(page)).toEqual([
+      ['plain-hash', false], ['jupiter-hash', true], ['103::backend-swap', true], ['101::backend-swap', false],
+    ]);
+  });
+
+  it('are kept there once the route stopped as well, in place of the actions of the chain', async () => {
+    const { hops, ...stopped } = makeRouteRow().route!;
+    const stoppedRoute = {
+      ...stopped, state: 'stopped', hops: [...hops.slice(0, 2), { ...hops[2], state: 'failed', swapId: '103' }],
+    };
+    answerHistory([plain, { ...lastHop, routeSwapId: undefined }, { ...route, route: stoppedRoute }]);
+
+    const page = await swapReplaceActivities('0-mainnet', [SOL_ACTIVITY], 'solana:pump');
+
+    expect(summarize(page)).toEqual([['jupiter-hash', true], ['103::backend-swap', false]]);
+  });
+
+  it('come with the row that shows the route also where an exchange made its first hop', async () => {
+    const jettonHop = { ...lastHop, id: '102', from: 'ton:native', to: 'ton:dust', hashes: ['ton-hash'] };
+    const exchange = { ...route, cex: makeRouteHopRow().cex, cexLabel: 'near-intents' };
+    answerHistory([jettonHop, exchange, { ...exchange, id: '900', route: undefined }]);
+
+    const page = await swapReplaceActivities('0-mainnet', [
+      activity({ id: 'ton-hash', timestamp: ROUTE_STARTED_AT + 120_000, tokenId: 'ton:dust' }),
+    ], 'ton:dust');
+
+    expect(summarize(page)).toEqual([
+      ['ton-hash', true], ['102::backend-swap', true], ['101::backend-swap', false],
+    ]);
   });
 });
 
@@ -402,12 +486,12 @@ describe('backend DEX history reconciliation helpers', () => {
   });
 });
 
-function activity({ tokenId }: { tokenId: string }): ApiActivity {
+function activity(fields: Partial<ApiTransactionActivity>): ApiActivity {
   return {
     id: 'tx-id',
     kind: 'transaction',
     timestamp: 1,
-    tokenId,
+    ...fields,
   } as ApiActivity;
 }
 

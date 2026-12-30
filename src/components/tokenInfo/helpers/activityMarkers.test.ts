@@ -5,6 +5,7 @@ import type { UserToken } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 
 import { SECOND } from '../../../util/dateFormat';
+import { makeRouteRow } from '../../../../tests/helpers/swapRouteFixtures';
 import { buildActivityMarkerRows, buildActivityMarkers } from './activityMarkers';
 
 const TOKEN_ID = 'ton';
@@ -54,19 +55,34 @@ function buildSwap(id: string, time: number, fields: Partial<ApiSwapActivity> = 
 function build(activities: ApiActivity[]) {
   const byId = Object.fromEntries(activities.map((activity) => [activity.id, activity]));
 
-  return buildActivityMarkers(HISTORY, activities.map(({ id }) => id), byId, TOKEN_ID)
-    .map(({ key, time, price, icon, tone }) => ({ key, time, price, icon, tone }));
+  return buildActivityMarkers(HISTORY, activities.map(({ id }) => id), byId, TOKEN_ID);
 }
 
 describe('buildActivityMarkers', () => {
-  it('marks a bought token up and a sold one down, on the line at the time of the swap', () => {
+  it('marks a swap at its time, in green when it buys the token', () => {
     expect(build([
       buildSwap('buy', START + DAY / 2),
       buildSwap('sell', START + DAY, { from: TOKEN_ID, to: OTHER_TOKEN_ID }),
     ])).toEqual([
-      { key: 'buy', time: START + DAY / 2, price: 3, icon: 'icon-trend-up', tone: 'positive' },
-      { key: 'sell', time: START + DAY, price: 4, icon: 'icon-trend-down', tone: 'negative' },
+      { key: 'buy', time: START + DAY / 2, tone: 'positive' },
+      { key: 'sell', time: START + DAY, tone: 'negative' },
     ]);
+  });
+
+  it('marks a swap route as one swap on the charts of its two ends, and of no coin it only passes through', () => {
+    const route = makeRouteRow({ timestamp: (START + DAY) * SECOND });
+    const mark = (tokenId: string) => (
+      buildActivityMarkers(HISTORY, [route.id], { [route.id]: route }, tokenId).map(({ tone }) => tone)
+    );
+
+    expect(mark('ton:dust')).toEqual(['negative']);
+    expect(mark('ton:native')).toEqual([]);
+    expect(mark('solana:native')).toEqual([]);
+    expect(mark('solana:pump')).toEqual(['positive']);
+
+    const token = { tokenId: 'solana:pump', symbol: 'PUMP', decimals: 6, priceUsd: 0.002 } as UserToken;
+    expect(buildActivityMarkerRows(translate, [route], token, undefined, {} as never))
+      .toMatchObject([{ title: 'Swapping', amount: expect.stringMatching(/^\+\s?353\sPUMP$/) }]);
   });
 
   it('marks received and sent transfers and staking by the direction of the coins', () => {
@@ -75,11 +91,11 @@ describe('buildActivityMarkers', () => {
       buildTransfer('sent', START + DAY, { isIncoming: false, amount: -5_000_000_000n }),
       buildTransfer('staked', START + DAY, { type: 'stake', isIncoming: false }),
       buildTransfer('unstaked', START + DAY, { type: 'unstake' }),
-    ]).map(({ key, icon, tone }) => ({ key, icon, tone }))).toEqual([
-      { key: 'received', icon: 'icon-receive-alt', tone: 'positive' },
-      { key: 'sent', icon: 'icon-send-alt', tone: 'negative' },
-      { key: 'staked', icon: 'icon-earn', tone: 'negative' },
-      { key: 'unstaked', icon: 'icon-earn', tone: 'positive' },
+    ]).map(({ key, tone }) => ({ key, tone }))).toEqual([
+      { key: 'received', tone: 'positive' },
+      { key: 'sent', tone: 'negative' },
+      { key: 'staked', tone: 'negative' },
+      { key: 'unstaked', tone: 'positive' },
     ]);
   });
 
@@ -95,12 +111,12 @@ describe('buildActivityMarkers', () => {
     ])).toEqual([]);
   });
 
-  it('leaves out activities before the first point and puts newer ones on the last point', () => {
+  it('leaves out activities before the first point and keeps those after the last one', () => {
     expect(build([
       buildTransfer('old', START - 1),
       buildTransfer('new', START + 3 * DAY),
     ])).toEqual([
-      { key: 'new', time: START + 3 * DAY, price: 3, icon: 'icon-receive-alt', tone: 'positive' },
+      { key: 'new', time: START + 3 * DAY, tone: 'positive' },
     ]);
   });
 });

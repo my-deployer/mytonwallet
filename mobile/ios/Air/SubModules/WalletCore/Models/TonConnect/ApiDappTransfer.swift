@@ -20,12 +20,17 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
     public var isDangerous: Bool
     /** The localization key of what makes a dangerous transfer dangerous, the heading of its warning */
     public var dangerTitle: String?
+    /** The top-up of the TON two-factor protection that the wallet adds to the request, unasked for by the dApp */
+    public var isMfaRefill: Bool
     public var normalizedAddress: String
-    /** The transfer address to show in the UI */
+    /**
+     The address to show as the transfer's recipient: the recipient of a token transfer the SDK vouches for, or else
+     `toAddress`
+     */
     public var displayedToAddress: String
     public var networkFee: BigInt
     
-    public init(chain: ApiChain? = nil, toAddress: String, amount: BigInt, rawPayload: String? = nil, payload: ApiParsedPayload? = nil, stateInit: String? = nil, parsedStateInit: ApiParsedStateInit? = nil, isScam: Bool? = nil, isUnknown: Bool = false, isDangerous: Bool = false, dangerTitle: String? = nil, normalizedAddress: String, displayedToAddress: String, networkFee: BigInt) {
+    public init(chain: ApiChain? = nil, toAddress: String, amount: BigInt, rawPayload: String? = nil, payload: ApiParsedPayload? = nil, stateInit: String? = nil, parsedStateInit: ApiParsedStateInit? = nil, isScam: Bool? = nil, isUnknown: Bool = false, isDangerous: Bool = false, dangerTitle: String? = nil, isMfaRefill: Bool = false, normalizedAddress: String, displayedToAddress: String, networkFee: BigInt) {
         self.chain = chain
         self.toAddress = toAddress
         self.amount = amount
@@ -37,6 +42,7 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
         self.isUnknown = isUnknown
         self.isDangerous = isDangerous
         self.dangerTitle = dangerTitle
+        self.isMfaRefill = isMfaRefill
         self.normalizedAddress = normalizedAddress
         self.displayedToAddress = displayedToAddress
         self.networkFee = networkFee
@@ -44,7 +50,7 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
 
     enum CodingKeys: String, CodingKey {
         case chain, toAddress, amount, rawPayload, payload, stateInit, parsedStateInit, isScam
-        case isUnknown, isDangerous, dangerTitle, normalizedAddress, displayedToAddress, networkFee
+        case isUnknown, isDangerous, dangerTitle, isMfaRefill, normalizedAddress, displayedToAddress, networkFee
     }
 
     /// The danger fields decode leniently: a request without one, as an SDK that predates `isUnknown` sends, still
@@ -62,6 +68,7 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
         isUnknown = try container.decodeIfPresent(Bool.self, forKey: .isUnknown) ?? false
         isDangerous = try container.decodeIfPresent(Bool.self, forKey: .isDangerous) ?? false
         dangerTitle = try container.decodeIfPresent(String.self, forKey: .dangerTitle)
+        isMfaRefill = try container.decodeIfPresent(Bool.self, forKey: .isMfaRefill) ?? false
         normalizedAddress = try container.decode(String.self, forKey: .normalizedAddress)
         displayedToAddress = try container.decode(String.self, forKey: .displayedToAddress)
         networkFee = try container.decode(BigInt.self, forKey: .networkFee)

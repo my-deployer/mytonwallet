@@ -416,9 +416,11 @@ Minimum Received: حداقل دریافتی
 Slippage: لغزش قیمت
 $swap_from_to: مبادله %from% %icon% %to%
 The exchange rate is below market value!: نرخ مبادله %value% کمتر از ارزش بازار است!
+The exchange rate is above market value!: نرخ مبادله %value% بیشتر از ارزش بازار است!
 Invalid Pair: مبادله در دسترس نیست
 Unsupported Pair: جفت پشتیبانی‌نشده
 We do not recommend to perform an exchange, try to specify a lower amount.: انجام این مبادله را توصیه نمی‌کنیم، مبلغ کمتری را امتحان کنید.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: ممکن است قیمت یکی از توکن‌ها نادرست باشد. مطمئن شوید که هر دو توکن اصل هستند.
 $swap_minimum_received_tooltip1: این کمترین مقدار توکن جدیدی است که از این مبادله دریافت خواهید کرد، با در نظر گرفتن شرایط فعلی بازار، تحمل لغزش قیمت و تأثیر احتمالی قیمت.
 $swap_minimum_received_tooltip2: این یک حداقل مورد انتظار است، اما اگر شرایط در حین پردازش مبادله شما به‌شدت تغییر کند، مبلغ نهایی ممکن است کمتر باشد.
 $swap_price_impact_tooltip1: این نشان می‌دهد که معامله شما چقدر ممکن است قیمت توکن را تغییر دهد.
@@ -2923,6 +2925,7 @@ Open Saved Wallets: باز کردن کیف پول‌های ذخیره‌شده
 $agent_snow_start: "بگذار برف ببارد"
 $agent_snow_stop: "برف را متوقف کن"
 $swap_safety_check_failed: "این مبادله به دلایل امنیتی مسدود شد. هیچ مبلغی ارسال نشد."
+$domain_other_chain_address_warning: "%domain% آدرسی در %chain% ندارد، بنابراین از آدرس آن در %address_chain% استفاده می‌شود. مطمئن شوید که گیرنده در این شبکه به آن دسترسی دارد."
 $year_recap_banner_title: "مرور سال %year% شما"
 $year_recap_banner_text: "مبادله‌ها، انتقال‌ها، استیکینگ و موارد دیگر."
 $year_recap_banner_button: "تماشا"
@@ -2986,3 +2989,6 @@ $wallet_selection_unavailable: "مشخص نشد کدام کیف پول انتخ�
 "$perps_risk_disclosure_consent": "با ادامه دادن، این ریسک‌ها را می‌پذیرید، با %terms% ما موافقت می‌کنید و تأیید می‌کنید که شخص آمریکایی نیستید و در ایالات متحده یا منطقهٔ محدودشدهٔ دیگری قرار ندارید."
 "$perps_risk_disclosure_terms": "شرایط\u00A0استفاده"
 Agree and Continue: موافقت و ادامه
+Step %number%: مرحلهٔ %number%
+Starts after step %number%: پس از مرحلهٔ %number% آغاز می‌شود
+$swap_route_step_note: "مقادیر دقیق، کارمزد و لینک تراکنش‌ها پس از آغاز این مرحله نمایش داده می‌شوند."

@@ -153,6 +153,9 @@ const SECRET_SIZE = 32;
 const START_CANCELLED_MESSAGE = 'The operation was cancelled.';
 // A hidden app reads rarely, and at once when it is shown again
 const READ_INTERVAL = { focused: 3 * SEC, notFocused: MINUTE };
+// An operation that goes on without the user is read this often in a hidden app too, which the system keeps running to
+// tell how far the operation went, as Android does with a notification
+const UNDER_WAY_READ_INTERVAL = 3 * SEC;
 const REQUEST_TIMEOUT = 15 * SEC;
 const READ_BATCH_SIZE = 50;
 const REPORT_ATTEMPTS = 3;
@@ -204,6 +207,8 @@ const staleRuns = new Map<string, Set<LongOperationRun>>();
 let onChange: ((accountId: string) => void) | undefined;
 let wakeTarget: ApiOperationWakeTarget | undefined;
 let following: ReturnType<typeof pollingLoop> | undefined;
+// Whether the follower's last pass left to REST reads an operation that goes on without the user
+let hasOperationUnderWay = false;
 
 export function registerOperationKind<T extends ApiOperation, Local extends AnyLiteral>(
   kind: LongOperationKind<T, Local>,
@@ -218,7 +223,10 @@ export function registerOperationKind<T extends ApiOperation, Local extends AnyL
 export function initLongOperations(onAccountChange: (accountId: string) => void) {
   onChange = onAccountChange;
   destroyLongOperations();
-  following = pollingLoop({ period: READ_INTERVAL, poll: followOperations });
+  following = pollingLoop({
+    period: () => (hasOperationUnderWay ? UNDER_WAY_READ_INTERVAL : READ_INTERVAL),
+    poll: followOperations,
+  });
 }
 
 /**
@@ -228,6 +236,7 @@ export function initLongOperations(onAccountChange: (accountId: string) => void)
 export function destroyLongOperations() {
   following?.stop();
   following = undefined;
+  hasOperationUnderWay = false;
   wakeTarget = undefined;
   watchedIds.clear();
   generation += 1;
@@ -634,14 +643,17 @@ export async function reportLongOperationWake(id: string, event: 'deprioritized'
 
 async function followOperations() {
   const isTransportEnabled = isBackendTransportEnabled();
+  // The transport sends nothing about an operation the backend does not know, which only REST tells
+  const isUnwatched = (record: LongOperationRecord) => isOpen(record) && (
+    !record.view || !isTransportEnabled || !getTransportSdk(record.accountId).isWatchingOperations(record.accountId)
+  );
   try {
-    // The transport sends nothing about an operation the backend does not know, which only REST tells
-    const unwatched = (await readRecords()).filter((record) => isOpen(record) && (
-      !record.view || !isTransportEnabled || !getTransportSdk(record.accountId).isWatchingOperations(record.accountId)
-    ));
+    const unwatched = (await readRecords()).filter(isUnwatched);
     if (unwatched.length) await refreshOperations(unwatched);
+    const records = await readRecords();
     // A view that does not change takes no step, so a report still to go, as after a restart, is taken from here
-    (await readRecords()).filter((record) => findReportingStep(record)).forEach(dispatch);
+    records.filter((record) => findReportingStep(record)).forEach(dispatch);
+    hasOperationUnderWay = records.some((record) => isUnwatched(record) && isUnderWay(record));
   } catch (err) {
     logDebugError('followOperations', err);
   }
@@ -974,10 +986,7 @@ function buildOperation(record: LongOperationRecord): ApiOperation {
   const base: LongOperationBase = {
     id,
     accountId,
-    state: !view ? 'running'
-      : view.warning ? 'needsAttention'
-        : isAwaitingAuthorization(record, definition) ? 'needsAuthorization'
-          : view.state,
+    state: getShownState(record, definition),
     steps: view
       ? view.steps.map((step) => ({ id: step.id, state: toStepState(step.state, view.state) }))
       : definition.steps.map((step, index) => ({ id: step.id, state: index === 0 ? 'running' : 'pending' })),
@@ -988,6 +997,19 @@ function buildOperation(record: LongOperationRecord): ApiOperation {
     ...(wakeStep && { wake: { step: wakeStep.id } }),
   };
   return definition.buildOperation(base, toEntry(record));
+}
+
+/** The state clients show, which a warning or a wait for the user's authorization sets apart from the backend's */
+function getShownState(record: LongOperationRecord, definition: LongOperationKind): ApiOperationState {
+  const { view } = record;
+  if (!view) return 'running';
+  if (view.warning) return 'needsAttention';
+  return isAwaitingAuthorization(record, definition) ? 'needsAuthorization' : view.state;
+}
+
+/** Whether the operation goes on without the user: shown as running, and not put away */
+function isUnderWay(record: LongOperationRecord) {
+  return !record.isHidden && getShownState(record, kinds.get(record.kind)!) === 'running';
 }
 
 function toEntry({ secret, ...entry }: LongOperationRecord): LongOperationEntry {

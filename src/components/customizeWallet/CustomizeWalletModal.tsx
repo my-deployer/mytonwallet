@@ -1,19 +1,22 @@
 import React, { memo, useMemo, useState } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
+import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft, ApiStakingState } from '../../api/types';
 import type { Account, Theme, UserToken } from '../../global/types';
 
 import { ANIMATION_LEVEL_MIN, MYWALLET_CARDS_COLLECTION, MYWALLET_CARDS_WEBSITE } from '../../config';
 import {
   selectAccount,
+  selectAccountPerpsEquity,
   selectAccountSettings,
+  selectAccountStakingStates,
   selectAccountState,
   selectCurrentAccountId,
   selectCurrentAccountTokens,
   selectIs3dCardDisabled,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
+import { calculateFullBalance } from '../../util/calculateFullBalance';
 import getTestId from '../../util/getTestId';
 import { openUrl } from '../../util/openUrl';
 import { DEFAULT_CARD_ADDRESS } from './constants';
@@ -50,6 +53,8 @@ interface StateProps {
   currentCardNft?: ApiNft;
   accentColorIndex?: number;
   tokens?: UserToken[];
+  stakingStates?: ApiStakingState[];
+  perpsEquity?: string;
   baseCurrency?: ApiBaseCurrency;
   currencyRates?: ApiCurrencyRates;
   theme: Theme;
@@ -73,7 +78,9 @@ function CustomizeWalletModal({
   currentCardNft,
   accentColorIndex,
   tokens,
-  baseCurrency,
+  stakingStates,
+  perpsEquity,
+  baseCurrency = 'USD',
   currencyRates,
   theme,
   isMintingCardsAvailable,
@@ -129,6 +136,13 @@ function CustomizeWalletModal({
       }
     };
   }, [isOpen, accountId, currentCardNft?.address]);
+
+  // The total balance of the wallet, as Home's card counts it
+  const balance = useMemo(() => {
+    if (!tokens || !currencyRates) return undefined;
+
+    return calculateFullBalance(tokens, stakingStates, currencyRates[baseCurrency], perpsEquity);
+  }, [tokens, stakingStates, currencyRates, baseCurrency, perpsEquity]);
 
   const { availableCardNfts, cardsByAddress, cardsAddresses } = useMemo(() => {
     if (!nfts || !orderedNftAddresses || areCardsLoading) {
@@ -209,9 +223,8 @@ function CustomizeWalletModal({
                 cards={availableCardNfts!}
                 selectedAddress={selectedCardAddress}
                 onCardSelect={handleCardSelect}
-                tokens={tokens}
+                balance={balance}
                 baseCurrency={baseCurrency}
-                currencyRates={currencyRates}
               />
             </div>
 
@@ -316,17 +329,15 @@ function CustomizeWalletModal({
         <div className={styles.walletCardPreviews}>
           <WalletCardPreview
             account={account}
-            tokens={tokens}
+            balance={balance}
             baseCurrency={baseCurrency}
-            currencyRates={currencyRates}
             variant="left"
           />
 
           <WalletCardPreview
             account={account}
-            tokens={tokens}
+            balance={balance}
             baseCurrency={baseCurrency}
-            currencyRates={currencyRates}
             previewCardNft={previewCard}
             isDark={appTheme === 'dark'}
             isAnimationDisabled={isAnimationDisabled || hasReducedMotion}
@@ -336,9 +347,8 @@ function CustomizeWalletModal({
 
           <WalletCardPreview
             account={account}
-            tokens={tokens}
+            balance={balance}
             baseCurrency={baseCurrency}
-            currencyRates={currencyRates}
             variant="right"
           />
         </div>
@@ -395,6 +405,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
       : card?.nft?.address === accountSettings?.cardBackgroundNft?.address),
     accentColorIndex: accountSettings?.accentColorIndex,
     tokens,
+    stakingStates: selectAccountStakingStates(global, accountId),
+    perpsEquity: selectAccountPerpsEquity(global, accountId),
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
     theme: global.settings.theme,

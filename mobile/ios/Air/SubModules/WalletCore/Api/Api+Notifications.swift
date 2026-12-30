@@ -35,6 +35,7 @@ public struct ApiSubscribeNotificationsProps: Encodable, Sendable {
     public let replaceAll: Bool
     public var preferencesByAccountId: [String: [String: Bool]]?
     public var isMarketingEnabled: Bool?
+    public var permissionStatus: String?
 
     public init(userToken: String, platform: NativePlatform, langCode: String, accountIds: [String], accountTitles: [String: String], replaceAll: Bool = false) {
         self.replaceAll = replaceAll

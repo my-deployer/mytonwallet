@@ -31,6 +31,8 @@ public let ARC_CHAIN = "arc"
 public let TONCOIN_TOKEN_ID = "ton:native"
 public let TON_USDT_TOKEN_ID = "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
 public let TON_USDT_TESTNET_TOKEN_ID = "ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4"
+/// pTON, the STON.fi wrapper that lets its routers swap Toncoin as a jetton. The wallet never holds it.
+public let STON_PTON_TOKEN_ID = "ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez"
 public let TRX_TOKEN_ID = "tron:native"
 public let TRON_USDT_TOKEN_ID = "tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 public let TRON_USDT_TESTNET_TOKEN_ID = "tron:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs"

@@ -287,6 +287,19 @@ final class TokenExpandableChartView: UIView {
         graph.setAnnotations(markers: markers, levels: levels)
     }
 
+    private func updateMarkPopup(_ selection: CompactLineChartMarkerSelection?) {
+        guard let selection else {
+            markPopup.hide()
+            return
+        }
+        markPopup.show(
+            selection.details,
+            beside: graph.mainView.convert(selection.frame, to: self),
+            top: expandedChartShine.frame.minY,
+            in: bounds
+        )
+    }
+
     func rangeChanged(_ range: ClosedRange<CGFloat>) {
         selectedRange = range
         lastSelection = nil
@@ -316,6 +329,7 @@ final class TokenExpandableChartView: UIView {
     }
     private var isExpanded = false
     private var isTogglingChart = false
+    private let markPopup = TokenChartMarkPopup()
     // MARK: - Views
 
     private let tokenIconView = IconView(size: 40)
@@ -575,6 +589,9 @@ final class TokenExpandableChartView: UIView {
                           animated: hasHistory && !UIAccessibility.isReduceMotionEnabled)
             }
         }
+        graph.markerSelectionDidChange = { [weak self] selection in
+            self?.updateMarkPopup(selection)
+        }
         graph.morphDidUpdate = { [weak self] window, progress in
             guard let self else { return }
             morphWindow = window
@@ -602,6 +619,8 @@ final class TokenExpandableChartView: UIView {
         }
         
         addSubview(priceShine)
+        // Over the whole card, as the popup is taller than the chart
+        addSubview(markPopup)
         priceLeadingConstraint = priceTitleLabel.leadingAnchor.constraint(equalTo: priceContainer.leadingAnchor, constant: 16)
 
         NSLayoutConstraint.activate([

@@ -6,6 +6,9 @@ import WalletContext
 import SwiftUI
 import Perception
 
+// A smaller daily change, in either direction, is left out rather than shown as a rise or a drop
+private let MIN_SHOWN_CHANGE_RATIO = 0.001
+
 @MainActor
 final class TokenExpandableContentView: WTouchPassView {
 
@@ -288,7 +291,7 @@ struct TokenHeaderEquivalentView: View {
 
     var body: some View {
         ZStack {
-            if let change, let percent, expansionProgress > 0 {
+            if let change, let percent, abs(percent) >= MIN_SHOWN_CHANGE_RATIO, expansionProgress > 0 {
                 let formattedChange = formatTokenHeaderChange(change, percent: percent)
                 equivalent
                     .opacity(1 - expansionProgress)
@@ -297,7 +300,7 @@ struct TokenHeaderEquivalentView: View {
                     equivalent
                     Text(formattedChange.text)
                         .textStyle(.supporting, content: .technical)
-                        .foregroundStyle(percent > 0 ? Color.air.positiveAmount : percent < 0 ? Color.air.negativeAmount : Color.air.secondaryLabel)
+                        .foregroundStyle(percent > 0 ? Color.air.positiveAmount : Color.air.negativeAmount)
                         .accessibilityLabel(formattedChange.accessibilityLabel)
                 }
                 .opacity(expansionProgress)

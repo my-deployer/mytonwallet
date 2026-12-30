@@ -1,5 +1,5 @@
 import type { ElementRef, TeactNode } from '../../lib/teact/teact';
-import React, { memo, useState } from '../../lib/teact/teact';
+import React, { memo, useRef, useState } from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
 import buildClassName from '../../util/buildClassName';
@@ -72,6 +72,10 @@ function Button({
   onContextMenu,
 }: OwnProps) {
   const [isClicked, setIsClicked] = useState(false);
+  // The dots fade out after `isLoading` turns `undefined`. Were the class gone by then, they would cover the whole modal
+  // and take the clicks on it.
+  const isLoadingInitRef = useRef(false);
+  isLoadingInitRef.current ||= isLoading !== undefined;
 
   const handleClick = useLastCallback((event: React.MouseEvent) => {
     if (unavailableReason) {
@@ -93,7 +97,7 @@ function Button({
   });
 
   const loadingClassName = buildClassName(
-    isLoading !== undefined && styles.loadingInit,
+    isLoadingInitRef.current && styles.loadingInit,
     isLoading && styles.loadingStart,
   );
 

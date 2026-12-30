@@ -30,6 +30,10 @@ interface OwnProps {
   /** The same for the capsule that takes the place of the closed banner */
   yearRecapCapsuleRef: ElementRef<HTMLDivElement>;
   isYearRecapOpening: boolean;
+  /** That takes long enough to show it */
+  isYearRecapLongOpening: boolean;
+  /** What opens the stories is on the page. Returns what to do once it is not. */
+  onYearRecapShow: () => NoneToVoidFunction;
   onYearRecapOpen: NoneToVoidFunction;
   onHeightChange: (prevHeight: number, nextHeight: number) => void;
 }
@@ -53,6 +57,7 @@ function HomeBanners({
   yearRecapBannerRef,
   yearRecapCapsuleRef,
   isYearRecapOpening,
+  isYearRecapLongOpening,
   accountId,
   banners,
   yearRecapYear,
@@ -62,6 +67,7 @@ function HomeBanners({
   baseCurrency,
   isSensitiveDataHidden,
   noAnimation,
+  onYearRecapShow,
   onYearRecapOpen,
   onHeightChange,
 }: OwnProps & StateProps) {
@@ -105,10 +111,15 @@ function HomeBanners({
 
   useHeightChange(ref, onHeightChange);
 
+  const isYearRecapShown = Boolean(invitation) || hasCapsule;
+  useEffect(() => (
+    isYearRecapShown ? onYearRecapShow() : undefined
+  ), [accountId, isYearRecapShown, onYearRecapShow]);
+
   const handleYearRecapClick = useLastCallback(() => {
     const global = getGlobal();
     if (accountId !== selectCurrentAccountId(global) || selectIsCardAccountPending(global)
-      || (invitation && isClosing)) {
+      || isYearRecapOpening || (invitation && isClosing)) {
       return;
     }
 
@@ -148,6 +159,8 @@ function HomeBanners({
 
   // The capsule, if there is one, comes in at once, and the card fades out over it
   const handleYearRecapClose = useLastCallback((id: string) => {
+    if (isYearRecapOpening) return;
+
     if (!isYearRecapCapsuleEnabled) {
       handleClose(id);
       return;
@@ -176,7 +189,8 @@ function HomeBanners({
           ref={yearRecapBannerRef}
           key={yearRecapBanner.id}
           banner={yearRecapBanner}
-          isLoading={isYearRecapOpening}
+          isBusy={isYearRecapOpening}
+          isLoading={isYearRecapLongOpening}
           className={buildClassName(
             styles.banner, (hasCapsule || isClosing) && styles.bannerClosing, hasCapsule && styles.bannerLeft,
           )}
@@ -189,7 +203,8 @@ function HomeBanners({
           ref={yearRecapCapsuleRef}
           key="capsule"
           year={yearRecapYear!}
-          isLoading={isYearRecapOpening}
+          isBusy={isYearRecapOpening}
+          isLoading={isYearRecapLongOpening}
           className={buildClassName(styles.capsule, frontBanner && styles.capsuleAboveBanner)}
           onClick={handleYearRecapClick}
         />

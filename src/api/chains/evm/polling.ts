@@ -1,4 +1,5 @@
 import type {
+  ApiAccountAny,
   ApiAccountWithChain,
   ApiActivity,
   ApiActivityTimestamps,
@@ -13,6 +14,7 @@ import type {
 import { parseAccountId } from '../../../util/account';
 import { getActivityTokenIds } from '../../../util/activities';
 import { getChainConfig, getSupportedChains } from '../../../util/chain';
+import { isEnsDomain } from '../../../util/dns';
 import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
@@ -34,7 +36,11 @@ import { BalanceStream } from '../../common/websocket/balanceStream';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
 import { isTransportServingChain } from '../../transport/config';
 import { getTokenActivitySlice } from './activities';
+import { normalizeAddress } from './address';
+import { isNormalizedEnsDomain } from './ens';
 import { fetchAccountAssets, fetchCrosschainAccountAssets, getIsWalletActive } from './wallet';
+
+import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 
 const activeEvmWalletTiming = {
   ...activeWalletTiming,
@@ -54,11 +60,15 @@ export function setupActivePolling<C extends EVMChain>(
   onUpdatingStatusChange: OnUpdatingStatusChange,
   newestActivityTimestamps: ApiActivityTimestamps,
 ): NoneToVoidFunction {
+  const { address } = account.byChain[chain];
+
   if (isTransportServingChain(chain, parseAccountId(accountId).network)) {
-    return () => {};
+    return chain === 'ethereum' ? listenToDomains(accountId, account, address, onUpdate) : () => {};
   }
 
-  const { address } = account.byChain[chain];
+  // Only the transport tells the domain, and one kept from the time it was on would never be checked again
+  onUpdate({ type: 'updateAccount', accountId, chain, domain: false });
+
   let markWalletActiveForBalancePolling: NoneToVoidFunction = () => {};
   let markWalletActiveForNftPolling: NoneToVoidFunction = () => {};
 
@@ -101,6 +111,38 @@ export function setupActivePolling<C extends EVMChain>(
     nftPolling?.stop();
     balancePolling.stop();
   };
+}
+
+/**
+ * ENS keeps the domains of all EVM chains on Ethereum, so one event of Ethereum tells the domain of the wallet in each
+ * of them
+ */
+function listenToDomains(
+  accountId: string, account: ApiAccountAny, ethereumAddress: string, onUpdate: OnApiUpdate,
+) {
+  const { ethereum } = getBackendTransportSdk(parseAccountId(accountId).network);
+  // The event is about the Ethereum address, and an account may have another one in some chain
+  const chains = getSupportedChains().filter((chain): chain is EVMChain => {
+    const chainAddress = account.byChain[chain]?.address;
+
+    return getChainConfig(chain).chainStandard === 'ethereum'
+      && chainAddress !== undefined
+      && normalizeAddress(chainAddress) === normalizeAddress(ethereumAddress);
+  });
+
+  return ethereum.onEvent(accountId, 'account', ({ domainByChain }) => {
+    for (const chain of chains) {
+      const domain = domainByChain[chain];
+
+      onUpdate({
+        type: 'updateAccount',
+        accountId,
+        chain,
+        // The Send form would not take a domain of another zone or in another form, which may also imitate someone else's
+        domain: domain !== undefined && isEnsDomain(domain) && isNormalizedEnsDomain(domain) ? domain : false,
+      });
+    }
+  });
 }
 
 // The activity indexer can lag behind socket balance updates by hours

@@ -15,6 +15,7 @@ import {
   selectCurrentAccountState,
   selectCurrentAccountTokens,
   selectEnabledTokensCountMemoizedFor,
+  selectIsWalletOverviewShown,
   selectUserTokenMemoized,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
@@ -57,6 +58,7 @@ interface StateProps {
   currentCollection?: ApiNftCollection;
   selectedNfts?: ApiNft[];
   activeContentTab?: ContentTab;
+  isOverviewShown: boolean;
   currentTokenId?: string;
   currentToken?: UserToken;
   blacklistedNftAddresses?: string[];
@@ -88,6 +90,7 @@ function LandscapeContent({
   hasVesting,
   alwaysHiddenItemIds,
   activeContentTab,
+  isOverviewShown,
   activityReturnContentTab,
   currentSiteCategoryId,
   collectionTabs,
@@ -154,14 +157,7 @@ function LandscapeContent({
     || activeContentTab === ContentTab.Explore
     || activeContentTab === ContentTab.Portfolio;
 
-  const shouldShowLandscapeOverview = !currentCollection
-    && !hasNftSelection
-    && (
-      activeContentTab === ContentTab.Overview
-      || activeContentTab === undefined // newly created wallets
-    );
-
-  const naturalLandscapeKey = shouldShowLandscapeOverview ? LANDSCAPE_OVERVIEW_KEY : contentTransitionKey + 1;
+  const naturalLandscapeKey = isOverviewShown ? LANDSCAPE_OVERVIEW_KEY : contentTransitionKey + 1;
   const frozenLandscapeKeyRef = useRef(LANDSCAPE_OVERVIEW_KEY);
   if (!isCoveredByLandscapeOverlay) {
     frozenLandscapeKeyRef.current = naturalLandscapeKey;
@@ -348,6 +344,7 @@ export default memo(
         selectedNfts,
         tokensCount,
         activeContentTab,
+        isOverviewShown: selectIsWalletOverviewShown(global),
         activityReturnContentTab,
         currentTokenId,
         blacklistedNftAddresses,

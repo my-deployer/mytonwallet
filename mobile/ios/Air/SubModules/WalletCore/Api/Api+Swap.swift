@@ -25,6 +25,11 @@ extension Api {
         try await bridge.callApi("swapSubmit", chain, accountId, enclaveToken, transfers, historyItem, isGasless, transaction, calls, transactionRequest, needsBatch, decoding: ApiSwapSubmitResult.self)
     }
     
+    /// Tells the backend that the user opened the swap form
+    public static func startSwapEstimate(_ request: ApiSwapEstimateStartRequest) async throws -> ApiSwapEstimateStartResponse {
+        try await bridge.callApi("startSwapEstimate", request, decoding: ApiSwapEstimateStartResponse.self)
+    }
+
     public static func swapEstimate(accountId: String, request: ApiSwapEstimateRequest) async throws -> ApiSwapEstimateResponse {
         var request = request
         request.langCode = LocalizationSupport.shared.langCode
@@ -141,6 +146,25 @@ public struct ApiSwapDefaults: Decodable, Sendable {
         self.tokenIn = tokenIn
         self.tokenOut = tokenOut
         self.preferCard = nil
+    }
+}
+
+public struct ApiSwapEstimateStartRequest: Encodable, Equatable, Sendable {
+    public let from: String?
+    public let to: String?
+
+    public init(from: String?, to: String?) {
+        self.from = from
+        self.to = to
+    }
+}
+
+public struct ApiSwapEstimateStartResponse: Decodable, Sendable {
+    /// `nil` when a token was missing or the backend cannot tell
+    public let isAvailable: Bool?
+
+    public init(isAvailable: Bool?) {
+        self.isAvailable = isAvailable
     }
 }
 

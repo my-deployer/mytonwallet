@@ -20,8 +20,9 @@ export interface MultipleAccountsBalances {
   totalBalance: string | undefined;
 }
 
-// Memoized per account: the total is recomputed only when this account's balances or staking, the token prices
-// or the currency rate change. Other updates get the same object back, so a list row wrapped in `memo` skips its
+// Memoized per account: the total is recomputed only when this account's balances, staking or Futures positions,
+// the token prices or the currency rate change. Only the current account counts its positions
+// (`selectAccountPerpsEquity`). Other updates get the same object back, so a list row wrapped in `memo` skips its
 // re-render. The total is summed straight from the raw balances, without building a sorted `UserToken` list.
 const selectAccountBalanceMemoizedFor = withCache((_accountId: string) => memoize((
   balancesByTokenId: ApiBalanceByTokenId | undefined,
@@ -30,12 +31,15 @@ const selectAccountBalanceMemoizedFor = withCache((_accountId: string) => memoiz
   stakingStates: ApiStakingState[] | undefined,
   baseCurrencyRate: string,
   shortBaseSymbol: string,
+  perpsEquityUsd: string | undefined,
 ): AccountBalance => {
   const {
     primaryValue: value,
     primaryWholePart: wholePart,
     primaryFractionPart: fractionPart,
-  } = calculateTotalBalanceValue(balancesByTokenId, tokenInfo, deletedTokenIds, stakingStates, baseCurrencyRate);
+  } = calculateTotalBalanceValue(
+    balancesByTokenId, tokenInfo, deletedTokenIds, stakingStates, baseCurrencyRate, perpsEquityUsd,
+  );
 
   return { value, wholePart, fractionPart, currencySymbol: shortBaseSymbol };
 }));
@@ -53,6 +57,8 @@ export function selectMultipleAccountsBalances(
   stakingStatesByAccountId: Record<string, ApiStakingState[] | undefined>,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
+  currentAccountId: string | undefined,
+  currentAccountPerpsEquity: string | undefined,
 ): MultipleAccountsBalances {
   const baseCurrencyRate = currencyRates[baseCurrency];
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
@@ -69,6 +75,7 @@ export function selectMultipleAccountsBalances(
       stakingStatesByAccountId[accountId],
       baseCurrencyRate,
       shortBaseSymbol,
+      accountId === currentAccountId ? currentAccountPerpsEquity : undefined,
     );
     balancesByAccountId[accountId] = balance;
     total = total.plus(balance.value);

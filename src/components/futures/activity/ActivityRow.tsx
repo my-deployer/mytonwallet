@@ -178,7 +178,6 @@ export function CompactActivityList({
 
         return {
           key: getPerpsFillKey(fill),
-          time: fill.time,
           title: getFillActivityTitle(lang, fill, symbol),
           amount: text,
           amountTone: tone,

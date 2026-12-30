@@ -28,6 +28,7 @@ struct TokenTradeMaxAmountTests {
             let model = TokenTradeModel(swap: swap, direction: .buy, token: usdc, accountContext: context)
             model.prefillUsdc("233.000001", preferCard: true)
             #expect(model.cardCurrency != nil)
+            #expect(model.actionTitle == L10n.buyTokenViaProvider(token: "USDC (Arbitrum)", provider: "MoonPay"))
             #expect(model.input.text == "233.000001")
             model.selectToken(.ARBITRUM)
             #expect(model.cardCurrency == nil)

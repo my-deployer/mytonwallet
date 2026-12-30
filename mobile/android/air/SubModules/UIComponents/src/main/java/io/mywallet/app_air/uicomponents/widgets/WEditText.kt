@@ -46,6 +46,11 @@ open class WEditText(
 
     var nextFocusView: WeakReference<WEditText>? = null
 
+    // Changes the action only, so that the flags of the theme stay
+    override fun setImeOptions(imeOptions: Int) {
+        super.setImeOptions(this.imeOptions and EditorInfo.IME_MASK_ACTION.inv() or imeOptions)
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val ic = super.onCreateInputConnection(outAttrs)
         return if (multilinePaste) {

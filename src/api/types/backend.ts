@@ -4,6 +4,7 @@ import type { StakingPoolConfig } from '../chains/ton/contracts/JettonStaking/St
 import type { ApiTonWalletVersion } from '../chains/ton/types';
 import type { ApiAddonBackendConfigFields } from './addons';
 import type { ApiChain, ApiCountryCode, ApiLoyaltyType, ApiMyWalletCardType, ApiTokenWithPrice } from './misc';
+import type { ApiSwapRouteSummary } from './swapRoutes';
 
 export type ApiTokenPriceDetails = Pick<
   ApiTokenWithPrice, 'tokenId' | 'type' | 'priceUsd' | 'percentChange24h' | 'localizedName' | 'precision'
@@ -83,6 +84,13 @@ export type ApiSwapEstimateRequest = {
   isFromAmountMax?: boolean;
 };
 
+export type ApiSwapEstimateStartRequest = Partial<Pick<ApiSwapEstimateRequest, 'from' | 'to'>>;
+
+export type ApiSwapEstimateStartResponse = {
+  /** Absent when a token is missing or the backend cannot tell */
+  isAvailable?: boolean;
+};
+
 export type ApiSwapMinter = 'native' | `jetton:${string}`; // jetton:<raw_address>
 
 export type ApiSwapProtocol = ([
@@ -110,6 +118,7 @@ export type ApiSwapEstimateVariant = {
   toAmount: string;
   toMinAmount: string;
   impact: number;
+  isRateAboveMarket?: true;
   dexLabel?: ApiSwapDexLabel;
   other?: ApiSwapEstimateVariant[];
   routes?: ApiSwapRoute[][];
@@ -140,8 +149,13 @@ export type ApiSwapDexEstimateResponse = {
   fromAddress?: string;
   shouldTryDiesel?: boolean;
   toMinAmount: string;
-  /** In percent; negative when the venue does not measure it */
+  /**
+   * How far the rate is from the market, in percent: below it unless `isRateAboveMarket` is set; negative when the
+   * venue does not measure it
+   */
   impact: number;
+  /** The venue values the output above the input, which only a wrong price of one of the tokens explains */
+  isRateAboveMarket?: true;
   dexLabel?: ApiSwapDexLabel;
   dexRouterLabel?: ApiSwapDexRouterLabel;
   dieselStatus: DieselStatus;
@@ -390,6 +404,13 @@ export type ApiSwapHistoryItem = BaseApiSwapHistoryItem & {
    * the swap that took over stands for the exchange
    */
   isReplaced?: true;
+  /** Set on the swap of the first hop of a swap route: the history shows the whole route on this row until it stops */
+  route?: ApiSwapRouteSummary;
+  /**
+   * Set on the swap of a later hop while its route shows on the row of the first one, which this id names. The row never
+   * shows meanwhile, and is a swap like any other once the route stopped.
+   */
+  routeSwapId?: string;
   /** Provider settlement is separate from the requested token and quoted amount. */
   layerzero?: { quoteId: string; status?: string };
   lifi?: {

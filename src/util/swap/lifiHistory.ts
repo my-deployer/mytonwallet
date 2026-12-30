@@ -1,11 +1,16 @@
 import type { ApiSwapActivity, ApiSwapAsset, ApiTokenWithPrice } from '../../api/types';
 
-/** LI.FI can settle into a different token that is not yet in our asset catalogue. */
+import { getShownRoute } from './route';
+
+/**
+ * LI.FI can settle into a different token that is not yet in our asset catalogue. A row that shows a route buys the last
+ * token of the route, which the settlement of its first hop says nothing about.
+ */
 export function getLifiReceivedToken(
   activity: ApiSwapActivity,
   catalogToken?: ApiSwapAsset | ApiTokenWithPrice,
 ): ApiSwapAsset | ApiTokenWithPrice | undefined {
-  if (catalogToken) return catalogToken;
+  if (catalogToken || getShownRoute(activity)) return catalogToken;
   const received = activity.lifi?.received;
   if (!received) return undefined;
 

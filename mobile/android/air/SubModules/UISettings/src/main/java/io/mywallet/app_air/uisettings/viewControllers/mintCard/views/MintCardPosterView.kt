@@ -13,15 +13,16 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.graphics.toColorInt
-import androidx.core.net.toUri
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uisettings.R
 import io.mywallet.app_air.uisettings.viewControllers.mintCard.MintCardVideoCache
+import io.mywallet.app_air.uisettings.viewControllers.mintCard.PosterVideoRequest
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
-import io.mywallet.app_air.walletcore.MYWALLET_CARDS_MINT_BASE_URL
 import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
+import java.io.File
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
@@ -51,6 +52,7 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
     var type: ApiMyWalletCardType? = null
         private set
     private var videoPrepared = false
+    private val videoRequest = PosterVideoRequest()
 
     private val placeholderView = WView(context)
     private val posterView = ImageView(context)
@@ -58,7 +60,6 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
     private var mediaPlayer: MediaPlayer? = null
     private var surface: Surface? = null
     private var wantsToPlay = false
-    private var wantsToPrepare = false
 
     private val videoView = TextureView(context).apply {
         alpha = 0f
@@ -72,6 +73,7 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                videoRequest.hide()
                 surface?.release()
                 surface = null
                 return true
@@ -165,19 +167,11 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
         placeholderView.setBackgroundColor(bg, 0f)
     }
 
-    fun prepareVideo() {
-        type ?: return
-        if (!videoEnabled) return
-        wantsToPrepare = true
-        maybePrepareVideo()
-    }
-
     fun playVideo() {
         type ?: return
         if (!videoEnabled) return
         if (wantsToPlay && mediaPlayer?.isPlaying == true) return
         wantsToPlay = true
-        wantsToPrepare = true
         videoContainer.visibility = VISIBLE
         if (videoPrepared) {
             try {
@@ -185,7 +179,6 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
             } catch (_: IllegalStateException) {
                 releaseVideo()
                 wantsToPlay = true
-                wantsToPrepare = true
                 videoContainer.visibility = VISIBLE
                 maybePrepareVideo()
             }
@@ -197,7 +190,22 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
     private fun maybePrepareVideo() {
         val type = type ?: return
         if (videoPrepared || mediaPlayer != null) return
-        if (surface == null || (!wantsToPlay && !wantsToPrepare)) return
+        if (surface == null) return
+        val request = videoRequest.start(wantsToPlay) ?: return
+        val view = WeakReference(this)
+        MintCardVideoCache.ensure(context, type) { file ->
+            val poster = view.get() ?: return@ensure
+            if (!poster.videoRequest.complete(request) || file == null) return@ensure
+            poster.preparePlayer(type, file)
+        }
+    }
+
+    private fun preparePlayer(type: ApiMyWalletCardType, cached: File) {
+        if (this.type != type || !videoEnabled || mediaPlayer != null || surface == null ||
+            !wantsToPlay
+        ) {
+            return
+        }
         val player = MediaPlayer().apply {
             setSurface(surface)
             isLooping = true
@@ -217,28 +225,22 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
                 false
             }
             setOnErrorListener { _, _, _ ->
-                releaseVideo()
+                releasePlayer()
                 true
             }
         }
         mediaPlayer = player
         try {
-            // Prefer the on-disk cache (instant, offline); fall back to streaming the remote URL.
-            val cached = MintCardVideoCache.cachedFile(context, type)
-            if (cached != null) {
-                player.setDataSource(cached.absolutePath)
-            } else {
-                val fileName = "mtw_card_${type.name.lowercase()}.h264.mp4"
-                player.setDataSource(context, "$MYWALLET_CARDS_MINT_BASE_URL$fileName".toUri())
-            }
+            player.setDataSource(cached.absolutePath)
             player.prepareAsync()
         } catch (_: Exception) {
             videoContainer.visibility = INVISIBLE
-            releaseVideo()
+            releasePlayer()
         }
     }
 
     fun stopVideo() {
+        videoRequest.hide()
         wantsToPlay = false
         mediaPlayer?.let { if (it.isPlaying) it.pause() }
         // Hide the surface so the poster shows through.
@@ -246,8 +248,12 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
     }
 
     fun releaseVideo() {
+        videoRequest.reset()
+        releasePlayer()
+    }
+
+    private fun releasePlayer() {
         wantsToPlay = false
-        wantsToPrepare = false
         mediaPlayer?.let {
             try {
                 it.stop()

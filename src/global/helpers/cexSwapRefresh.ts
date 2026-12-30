@@ -4,25 +4,48 @@ import type { AccountState, GlobalState } from '../types';
 import { getIsActivityPendingForUser, getIsBackendSwapId, parseTxId } from '../../util/activities';
 import { unique } from '../../util/iteratees';
 import { getChainByTokenId } from '../../util/tokens';
-import { selectAccountState } from '../selectors';
+import { selectAccountState, selectSwapByBackendId } from '../selectors';
 
 const CEX_SWAP_REFRESH_CONTEXT_LIMIT = 250;
 
-/** CEX and cross-chain swaps settle on the backend after their source transaction, so pending ones are polled */
+/**
+ * CEX and cross-chain swaps settle on the backend after their source transaction, so pending ones are polled. A route is
+ * polled whatever its swaps are, and so is a swap a stopped one left pending, which may never have been sent.
+ */
 export function selectPendingBackendSwapActivities(global: GlobalState, accountId: string) {
   const { activities } = selectAccountState(global, accountId) ?? {};
   if (!activities) return [];
 
-  return Object.values(activities.byId).filter((activity) => {
-    return activity.kind === 'swap'
-      && (Boolean(activity.cex) || getIsCrossChainBackendSwap(activity))
-      && getIsActivityPendingForUser(activity);
+  const swaps = Object.values(activities.byId).filter((activity) => activity.kind === 'swap');
+  const stoppedRouteSwapIds = new Set(swaps.flatMap(({ route }) => (
+    route?.state === 'stopped' ? route.hops.map(({ swapId }) => swapId) : []
+  )));
+
+  return swaps.filter((swap) => {
+    const isSettledByBackend = Boolean(swap.cex) || getIsCrossChainBackendSwap(swap)
+      || stoppedRouteSwapIds.has(parseTxId(swap.id).hash);
+
+    return (isSettledByBackend && getIsActivityPendingForUser(swap)) || getIsRouteRowOpen(activities, swap);
   });
 }
 
 /**
- * The swaps to ask the backend about again: the pending rows the store holds, and the swaps of the Futures deposits
- * still on their way. A deposit names its swap itself, because that swap is hidden and is not kept across a restart.
+ * Whether the backend may still change what the row says of a route: the row of a route under way, and that of a hop
+ * until the route is known to have completed, as a route that stops makes its hops separate swaps
+ */
+export function getIsRouteRowOpen(
+  activities: NonNullable<AccountState['activities']>, { route, routeSwapId }: ApiSwapActivity,
+) {
+  if (route) return route.state === 'running';
+
+  const shownRoute = routeSwapId ? selectSwapByBackendId(activities, routeSwapId)?.route : undefined;
+  return shownRoute !== undefined && shownRoute.state !== 'completed';
+}
+
+/**
+ * The swaps to ask the backend about again: the pending rows the store holds, the hops of the routes under way, and the
+ * swaps of the Futures deposits still on their way. A route and a deposit name their swaps themselves, because those are
+ * hidden and are not kept across a restart.
  */
 export function getPolledBackendSwapIds(
   activities: NonNullable<AccountState['activities']>,
@@ -30,6 +53,11 @@ export function getPolledBackendSwapIds(
 ) {
   return unique([
     ...pendingSwaps.map(({ id }) => parseTxId(id).hash),
+    ...pendingSwaps.flatMap((activity) => (
+      activity.kind === 'swap' && activity.route?.state === 'running'
+        ? activity.route.hops.flatMap(({ swapId }) => swapId ?? [])
+        : []
+    )),
     ...Object.values(activities.byId).flatMap((activity) => {
       const deposit = activity.extra?.perpsDeposit;
       return deposit?.status === 'pending' && deposit.backendSwapId ? [deposit.backendSwapId] : [];
@@ -75,6 +103,11 @@ export function selectCexSwapRefreshContextActivities(
       && Boolean(activity.cex) && getIsActivityPendingForUser(activity)),
   ];
   activeCexSwaps.forEach(include);
+  // The projection of a hop is made of the chain activities it hides, which are in no index
+  pendingCexSwaps.forEach((activity) => {
+    if (activity.kind !== 'swap' || !(activity.route || activity.routeSwapId)) return;
+    activity.extra?.reconciliation?.hiddenSourceActionIds.forEach(includeId);
+  });
   // The swap of a Futures deposit says nothing without the transfer it is matched to
   Object.values(byId)
     .filter((activity) => activity.extra?.perpsDeposit?.status === 'pending')

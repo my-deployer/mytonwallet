@@ -406,11 +406,6 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
 
     private static func chartMarker(_ mark: TokenChartActivityMark, activity: ApiActivity?, token: ApiToken,
                                     accountChains: Set<ApiChain>, isAmountHidden: Bool) -> CompactLineChartMarker {
-        let image: UIImage? = switch mark.kind {
-        case .swap: .airBundle(mark.isIncoming ? "PerpsLong" : "PerpsShort")
-        case .transfer: UIImage(systemName: mark.isIncoming ? "arrow.down" : "arrow.up", withConfiguration: markerSymbolConfiguration)
-        case .staking: .airBundle("ActionButtonEarn")
-        }
         let details = activity.map { activity in
             CompactLineChartMarkerDetails(
                 timestamp: mark.timestamp,
@@ -420,7 +415,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
                 isAmountHidden: isAmountHidden
             )
         }
-        return CompactLineChartMarker(timestamp: mark.timestamp, value: mark.value, image: image ?? UIImage(),
+        return CompactLineChartMarker(timestamp: mark.timestamp, value: mark.value,
                                       color: mark.isIncoming ? .air.positiveAmount : .air.negativeAmount, details: details)
     }
 
@@ -440,8 +435,6 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             return ""
         }
     }
-
-    private static let markerSymbolConfiguration = UIImage.SymbolConfiguration(weight: .bold)
 
     private func registerRangeGestureDependencies(for cell: TokenChartCell) {
         guard let navigationController,

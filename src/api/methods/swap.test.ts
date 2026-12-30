@@ -16,12 +16,15 @@ import {
   visible,
   wallet2,
 } from '../../../tests/helpers/swapReconcilerFixtures';
+import {
+  makeRouteHopRow, makeRouteRow, makeSwapRoute, ROUTE_STARTED_AT,
+} from '../../../tests/helpers/swapRouteFixtures';
 import { projectSwapActivities } from '../common/activities/swapReconciler';
 import { getTokensCache } from '../common/tokens';
 import { setEnvironment } from '../environment';
 import { ApiServerError } from '../errors';
 import {
-  fetchSwaps, initSwap, swapBuildTransfer, swapCexCheckGaslessDeposit, swapCexCreateTransaction,
+  fetchSwaps, initSwap, startSwapEstimate, swapBuildTransfer, swapCexCheckGaslessDeposit, swapCexCreateTransaction,
   swapCexEstimateGaslessDeposit, swapCexSubmit, swapEstimate, swapSubmit,
 } from './swap';
 
@@ -142,6 +145,48 @@ const { publishSignedMfaRequest, registerMfaConfirmationHandler } = require('./m
   publishSignedMfaRequest: jest.Mock;
   registerMfaConfirmationHandler: jest.Mock;
 };
+
+describe('startSwapEstimate', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getSwapItemTokenId.mockImplementation((id: string) => id);
+  });
+
+  it.each([{ isAvailable: true }, { isAvailable: false }, {}])('returns the backend answer: %j', async (answer) => {
+    callBackendPost.mockResolvedValueOnce(answer);
+
+    await expect(startSwapEstimate({ from: 'ton:native', to: 'solana:native' })).resolves.toEqual(answer);
+
+    expect(callBackendPost.mock.calls).toEqual([
+      ['/swap/estimate/start', { from: 'ton:native', to: 'solana:native' }],
+    ]);
+  });
+
+  it('tells of an opening without a chosen pair', async () => {
+    callBackendPost.mockResolvedValue({});
+
+    await startSwapEstimate({ from: 'ton:native' });
+    await startSwapEstimate({});
+
+    expect(callBackendPost.mock.calls.map(([, body]) => JSON.stringify(body))).toEqual(['{"from":"ton:native"}', '{}']);
+  });
+
+  it.each([
+    new ApiServerError('Not found', 404),
+    new ApiServerError('Unexpected error', 500),
+    new Error('The request timed out'),
+  ])('takes a failure for no answer and does not repeat the request: %s', async (error) => {
+    const logError = jest.spyOn(console, 'error').mockImplementation();
+    callBackendPost.mockRejectedValue(error);
+
+    await expect(startSwapEstimate({ from: 'ton:native', to: 'solana:native' })).resolves.toEqual({});
+
+    expect(callBackendPost).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
+    logError.mockRestore();
+    callBackendPost.mockReset();
+  });
+});
 
 describe('swap estimate hints', () => {
   beforeEach(() => {
@@ -623,6 +668,32 @@ describe('swapCexCreateTransaction', () => {
 
     const [update] = onUpdate.mock.calls.find(([{ type }]) => type === 'newActivities')!;
     expect(update.activities[0].from).toBe(`ethereum:${address}`);
+  });
+
+  it('shows the order of a route hop with the route the build was answered without', async () => {
+    const onUpdate = jest.fn();
+    initSwap(onUpdate);
+    fetchStoredAccount.mockResolvedValue({
+      byChain: { ton: { address: historyAddress }, ethereum: { address: ethereumAddress } },
+    });
+    const swap = fixtures.nearIntentsBackend.swapRowVersions[0];
+    // A route passes the hop it takes with every build
+    const routeHop = { id: 'operation-1', step: 'hop1' as const, attemptId: 'attempt-1' };
+    const create = async (answer: AnyLiteral, fields: AnyLiteral) => {
+      onUpdate.mockClear();
+      callBackendPost.mockResolvedValue({ route: 'cex', swap: { ...swap, ...answer } });
+      const buildRouteFields = jest.fn(() => fields);
+      await swapCexCreateTransaction(
+        'selected-mainnet', 'enclave-token', { ...request, cexLabel: 'near-intents' }, routeHop, buildRouteFields,
+      );
+      expect(buildRouteFields).toHaveBeenCalledWith(swap.id);
+      return onUpdate.mock.calls.find(([{ type }]) => type === 'newActivities')![0].activities[0];
+    };
+
+    expect(await create({}, { route: makeSwapRoute({ revision: 0 }) })).toMatchObject({ route: { revision: 0 } });
+    expect(await create({ route: makeSwapRoute() }, { route: makeSwapRoute({ revision: 0 }) }))
+      .toMatchObject({ route: { revision: 5 } });
+    expect(await create({}, { routeSwapId: '101' })).toMatchObject({ routeSwapId: '101', shouldHide: true });
   });
 
   it('returns a manual deposit address without sending a source address when the account has none', async () => {
@@ -1362,6 +1433,15 @@ describe('swapSubmit', () => {
     });
   });
 
+  it('hides the local row of a swap that belongs to a route shown on another row', async () => {
+    await swapSubmit('ton', '0-mainnet', 'enclave-token', [], { ...historyItem, routeSwapId: '101' });
+    chains.ton.submitOnchainSwapTransfer.mockResolvedValueOnce({ mfaRequest: { payload: 'payload' } });
+    await swapSubmit('ton', '0-mainnet', 'enclave-token', [], historyItem);
+
+    expect(chains.ton.submitOnchainSwapTransfer.mock.calls.map(([{ localSwap }]) => localSwap.shouldHide))
+      .toEqual([true, undefined]);
+  });
+
   it('closes the backend swap row when the MFA request cannot be published', async () => {
     publishSignedMfaRequest.mockRejectedValue(new Error('publish failed'));
 
@@ -1413,6 +1493,81 @@ describe('fetchSwaps', () => {
       [deposit.id, 'completed', true],
     ].sort());
     expect(visible(result.patch.upsert).map(({ id }) => id)).toEqual(['2545651::backend-swap']);
+  });
+
+  describe('of a swap route', () => {
+    const getRouteItem = (route: AnyLiteral, overrides: AnyLiteral = {}) => {
+      const { kind, ...row } = makeRouteRow();
+      return { ...row, id: '101', status: 'pending', route, ...overrides };
+    };
+    const reconciliation = {
+      operationId: 'swap:101', sourceActionIds: ['101::local'], hiddenSourceActionIds: [],
+      reason: 'local-intent' as const,
+    };
+
+    beforeEach(() => {
+      getSwapItemTokenId.mockImplementation((asset: string) => asset);
+    });
+
+    it('puts the row of the backend in place of the local one, which knows that the swap was not sent', async () => {
+      const local = makeRouteRow({
+        id: '101::local', status: 'failed', route: makeSwapRoute({ revision: 0 }), extra: { reconciliation },
+      });
+      const stopped = makeSwapRoute({ revision: 6, state: 'stopped' });
+      swapGetHistoryItem.mockResolvedValue(getRouteItem(stopped, { hashes: [] }));
+
+      const { patch } = await fetchSwaps('0-mainnet', [{ id: '101', chain: 'ton' }], [local]);
+
+      expect(patch).toMatchObject({
+        upsert: [{ id: '101::backend-swap', status: 'failed', route: stopped }],
+        removeIds: ['101::local'],
+        replacedIds: { '101::local': '101::backend-swap' },
+      });
+    });
+
+    it('shows the actions of a first swap that failed in part once the route stops standing for it', async () => {
+      const action = {
+        kind: 'transaction', timestamp: ROUTE_STARTED_AT, tokenId: 'ton:native', status: 'completed',
+        externalMsgHashNorm: 'hop-1-hash', isIncoming: true, amount: 1n,
+      };
+      const actions = [{ ...action, id: 'trace:1' }, { ...action, id: 'trace:2', type: 'bounced' }];
+      const held = projectSwapActivities(
+        actions as never, [makeRouteRow()], { fromTime: 0, toTime: Infinity },
+      );
+      expect(visible(held).map(({ id }) => id)).toEqual(['101::backend-swap']);
+      swapGetHistoryItem.mockResolvedValue(getRouteItem(makeSwapRoute({ revision: 6, state: 'stopped' })));
+
+      const { patch } = await fetchSwaps('0-mainnet', [{ id: '101', chain: 'ton' }], held);
+
+      expect(visible(patch.upsert).map(({ id }) => id).sort()).toEqual(['trace:1', 'trace:2']);
+      expect(patch.upsert.map(({ id }) => id)).toContain('101::backend-swap');
+    });
+
+    it('shows the actions of a later swap that failed in part as well', async () => {
+      const action = {
+        kind: 'transaction', timestamp: ROUTE_STARTED_AT, tokenId: 'ton:native', status: 'completed',
+        externalMsgHashNorm: 'hop-2-hash', isIncoming: true, amount: 1n,
+      };
+      const actions = [{ ...action, id: 'trace:1' }, { ...action, id: 'trace:2', type: 'bounced' }];
+      const { hops } = makeSwapRoute();
+      const route = makeSwapRoute({ hops: hops.map((hop, i) => (i === 1 ? { ...hop, state: 'done' } : hop)) });
+      const { kind, routeSwapId, shouldHide, ...hopItem } = makeRouteHopRow({ status: 'completed', cex: undefined });
+      const held = projectSwapActivities(
+        actions as never,
+        [makeRouteRow({ route }), makeRouteHopRow({ status: 'completed', cex: undefined })],
+        { fromTime: 0, toTime: Infinity },
+      );
+      expect(visible(held).map(({ id }) => id)).toEqual(['101::backend-swap']);
+      swapGetHistoryItem.mockImplementation((_address: string, id: string) => Promise.resolve(id === '101'
+        ? getRouteItem({ ...route, revision: 6, state: 'stopped' }, { status: 'completed' })
+        : { ...hopItem, id }));
+
+      const { patch } = await fetchSwaps(
+        '0-mainnet', [{ id: '101', chain: 'ton' }, { id: '102', chain: 'ton' }], held,
+      );
+
+      expect(visible(patch.upsert).map(({ id }) => id).sort()).toEqual(['101::backend-swap', 'trace:1', 'trace:2']);
+    });
   });
 
   describe('of a Futures deposit', () => {

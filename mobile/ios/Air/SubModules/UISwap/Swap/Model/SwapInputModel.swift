@@ -238,7 +238,21 @@ enum SwapCommand {
         buyingAmountInputDisabled = isDisabled
         if isDisabled {
             buyingFocused = false
+            convertBuyingAmountToSelling()
         }
+    }
+
+    /// A locked buy field is quoted by the sell amount. While the buy amount drives, the sell amount only follows an
+    /// earlier quote, so it is replaced, and stays empty until both prices are known.
+    private func convertBuyingAmountToSelling() {
+        guard inputSource == .buying, let sellingToken else { return }
+        sellingAmount = nil
+        guard let buyingTokenAmount, buyingTokenAmount.amount > 0 else { return }
+        let sellingPrice = getPriceUsdForTrade(sellingToken)
+        let buyingPrice = getPriceUsdForTrade(buyingTokenAmount.type)
+        guard sellingPrice > 0, buyingPrice > 0 else { return }
+        sellingAmount = buyingTokenAmount.convertTo(sellingToken, exchangeRate: buyingPrice / sellingPrice).roundedForSwap.amount
+        inputSource = .selling
     }
     
     struct Estimate: Equatable, Sendable {
@@ -321,4 +335,9 @@ enum SwapCommand {
             }
         }
     }
+}
+
+@MainActor func getPriceUsdForTrade(_ token: ApiToken) -> Double {
+    let currentToken = TokenStore.getToken(tokenId: token.tokenId) ?? token
+    return currentToken.priceUsdForTrade ?? currentToken.priceUsd ?? 0
 }

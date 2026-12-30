@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import WalletContext
 
 public struct ApiSwapEstimateDebug: Equatable, Hashable, Codable, Sendable {
     public var summary: String
@@ -80,6 +81,21 @@ public struct ApiSwapEstimateErrorResponse: Equatable, Decodable, Sendable, Loca
     public var errorDescription: String? { error }
 }
 
+/// A rate far enough from the market for the swap form to warn of it, on either side
+public struct SwapRateWarning: Equatable, Sendable {
+    /// In percent
+    public let gap: Double
+    /// The rate is better than the market's, which no pool pays: the price of one of the tokens is wrong
+    public let isAboveMarket: Bool
+
+    /// Nil within the limit, and for an impact the venue does not measure, which the swap service reports below zero
+    public init?(impact: Double, isRateAboveMarket: Bool?) {
+        guard impact > MAX_PRICE_IMPACT_VALUE else { return nil }
+        gap = impact
+        isAboveMarket = isRateAboveMarket == true
+    }
+}
+
 public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
     public var hint: ApiSwapHint?
     public var debug: ApiSwapEstimateDebug?
@@ -91,8 +107,11 @@ public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
     public var fromAddress: String?
     public var shouldTryDiesel: Bool?
     public var toMinAmount: MDouble
-    /// In percent; negative when the venue does not measure it
+    /// How far the rate is from the market, in percent: below it unless `isRateAboveMarket` is set; negative when the
+    /// venue does not measure it
     public var impact: Double
+    /// The venue values the output above the input, which only a wrong price of one of the tokens explains
+    public var isRateAboveMarket: Bool?
     public var dexLabel: ApiSwapDexLabel?
     public var dexRouterLabel: String?
     public var dieselStatus: DieselStatus
@@ -108,9 +127,14 @@ public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
     public var dieselFee: MDouble?
     public var needsBatch: Bool?
 
-    /// The price impact, when the venue measures it
+    /// The price impact, when the venue measures it; a rate above the market is no loss and leaves none
     public var knownImpact: Double? {
-        impact < 0 ? nil : impact
+        if isRateAboveMarket == true { return 0 }
+        return impact < 0 ? nil : impact
+    }
+
+    public var rateWarning: SwapRateWarning? {
+        SwapRateWarning(impact: impact, isRateAboveMarket: isRateAboveMarket)
     }
 
     public static func ==(lhs: Self, rhs: Self) -> Bool {
@@ -125,6 +149,7 @@ public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
         lhs.shouldTryDiesel == rhs.shouldTryDiesel &&
         lhs.toMinAmount == rhs.toMinAmount &&
         lhs.impact == rhs.impact &&
+        lhs.isRateAboveMarket == rhs.isRateAboveMarket &&
         lhs.dexLabel == rhs.dexLabel &&
         lhs.dexRouterLabel == rhs.dexRouterLabel &&
         lhs.dieselStatus == rhs.dieselStatus &&

@@ -1,8 +1,10 @@
 import type { ApiActivity, ApiSwapActivity, ApiTransactionActivity } from '../../api/types';
-import type { AccountState } from '../types';
+import type { AccountState, GlobalState } from '../types';
 
+import { makeRouteHopRow, makeRouteRow, makeSwapRoute } from '../../../tests/helpers/swapRouteFixtures';
 import {
   getIsCrossChainBackendSwap, getPolledBackendSwapIds, selectCexSwapRefreshContextActivities,
+  selectPendingBackendSwapActivities,
 } from './cexSwapRefresh';
 
 function makeTransaction(id: string): ApiTransactionActivity {
@@ -197,5 +199,54 @@ describe('getPolledBackendSwapIds', () => {
     const deposit = makeDeposit('0xdeposit', status, '4242');
 
     expect(getPolledBackendSwapIds(makeActivities(deposit), [])).toEqual([]);
+  });
+});
+
+describe('polling of a swap route', () => {
+  /** What the backend is asked about while the store holds the rows */
+  function getPolledIds(...rows: ApiActivity[]) {
+    const activities = { byId: Object.fromEntries(rows.map((row) => [row.id, row])) };
+    const global = { byAccountId: { account: { activities } } } as unknown as GlobalState;
+
+    return getPolledBackendSwapIds(activities, selectPendingBackendSwapActivities(global, 'account')).sort();
+  }
+
+  // Both ends of the first and the second swap are on one chain, so nothing but the route has them polled
+  const hop = (overrides: Partial<ApiSwapActivity> = {}) => makeRouteHopRow({
+    status: 'completed', cex: undefined, to: 'ton:pump', ...overrides,
+  });
+
+  it('asks about the route while it runs, though its first swap has settled, and about the swaps of its hops', () => {
+    expect(getPolledIds(makeRouteRow(), hop())).toEqual(['101', '102']);
+    // The hidden row of a hop is not kept across a restart, and the route names its swap
+    expect(getPolledIds(makeRouteRow())).toEqual(['101', '102']);
+    // The local row stands for the first swap until the backend's own comes
+    expect(getPolledIds(makeRouteRow({ id: '101::local' }))).toEqual(['101', '102']);
+  });
+
+  it('asks no more once the route completed', () => {
+    const completed = makeRouteRow({ route: makeSwapRoute({ state: 'completed' }) });
+
+    expect(getPolledIds(completed, hop())).toEqual([]);
+  });
+
+  it('asks about the hops a stopped route still hides, until they are separate swaps again', () => {
+    const stopped = makeRouteRow({ route: makeSwapRoute({ state: 'stopped' }) });
+
+    expect(getPolledIds(stopped, hop())).toEqual(['102']);
+    expect(getPolledIds(stopped, hop({ routeSwapId: undefined, shouldHide: undefined }))).toEqual([]);
+    // One it left unsent is still pending, and only the backend knows when it expires
+    expect(getPolledIds(stopped, hop({ status: 'pendingTrusted', routeSwapId: undefined }))).toEqual(['102']);
+  });
+
+  it('sends the chain activities a hop hides, which its new row is projected over', () => {
+    const leg: ApiTransactionActivity = { ...makeTransaction('leg'), shouldHide: true };
+    const row = hop({ extra: { reconciliation: {
+      operationId: 'swap:102', sourceActionIds: ['102::backend-swap', 'leg'], hiddenSourceActionIds: ['leg'],
+      reason: 'ton-aggregated-swap',
+    } } });
+    const activities = { byId: { [row.id]: row, [leg.id]: leg }, idsMain: [] };
+
+    expect(selectCexSwapRefreshContextActivities(activities, [row])).toEqual([row, leg]);
   });
 });

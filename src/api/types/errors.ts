@@ -33,7 +33,7 @@ export enum ApiTransactionError {
   PartialTransactionFailure = 'PartialTransactionFailure',
   IncorrectDeviceTime = 'IncorrectDeviceTime',
   InsufficientBalance = 'InsufficientBalance',
-  /** The fee the transaction would pay now is above the caller's `maxFee`; nothing was signed */
+  /** The fee is above the caller's `maxFee` or cannot be compared with it; nothing was signed */
   FeeTooHigh = 'FeeTooHigh',
   MintCardQuoteExpired = 'MintCardQuoteExpired',
   UnsuccesfulTransfer = 'UnsuccesfulTransfer',

@@ -7,7 +7,28 @@ import {
 } from '../config';
 import { getCountDaysToDate } from './dateFormat';
 
+/** The naming services whose domains resolve to wallet addresses: TON DNS and Ethereum Name Service */
+export type DomainService = 'tonDns' | 'ens';
+
+// The characters that ENS names may have. The SDK applies the exact rules (ENSIP-15), which are too heavy for the UI.
+const ENS_CHARACTER = '[-_$\\da-z\\u{80}-\\u{10ffff}]';
+const ENS_DOMAIN_REGEX = new RegExp(`^(?:${ENS_CHARACTER}+\\.)+eth$`, 'iu');
+const ENS_DOMAIN_PREFIX_REGEX = new RegExp(`^(?:${ENS_CHARACTER}+\\.)*${ENS_CHARACTER}*$`, 'iu');
+
 // NOTE: Use "domain" when referring to the specific domain zone (e.g. `isDotTonDomainNft`) and "DNS" otherwise.
+
+export function isDomainOfService(value: string, service: DomainService) {
+  return service === 'ens' ? isEnsDomain(value) : isTonChainDns(value);
+}
+
+/** Whether the text can become an ENS domain as the user types on */
+export function isEnsDomainPrefix(value: string) {
+  return ENS_DOMAIN_PREFIX_REGEX.test(value);
+}
+
+export function isEnsDomain(value: string) {
+  return ENS_DOMAIN_REGEX.test(value);
+}
 
 export function isTonChainDns(value: string) {
   return getDnsDomainZone(value) !== undefined;

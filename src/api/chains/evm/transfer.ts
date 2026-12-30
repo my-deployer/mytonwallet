@@ -40,7 +40,7 @@ import { estimateBatchUserOpFee, sendGaslessBatchUserOp } from './smartAccount/b
 import { getEvmChainId, isPimlicoGasToken } from './smartAccount/constants';
 import { isPaymasterDebitWithinTolerance } from './smartAccount/pimlicoBatch';
 import { waitForPimlicoUserOpOutcome } from './smartAccount/pimlicoOutcome';
-import { isValidAddress } from './address';
+import { isValidAddress, resolveAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { EVM_MAX_TRANSFER_FEE_MULTIPLIER } from './constants';
 import { estimateEvmFee, estimateEvmGas } from './fee';
@@ -98,7 +98,7 @@ export async function checkTransactionDraft(
   signal?: AbortSignal,
 ): Promise<ApiCheckTransactionDraftResult> {
   const {
-    accountId, amount, toAddress, tokenAddress, payload, isGaslessPreferred,
+    accountId, amount, tokenAddress, payload, isGaslessPreferred,
   } = options;
   const { network } = parseAccountId(accountId);
 
@@ -106,11 +106,13 @@ export async function checkTransactionDraft(
   const result: ApiCheckTransactionDraftResult = {};
 
   try {
-    if (!isValidAddress(toAddress)) {
-      return { error: ApiTransactionDraftError.InvalidToAddress };
-    }
+    const recipient = await resolveAddress(network, chain, options.toAddress, signal);
+    if ('error' in recipient) return recipient;
 
+    const { address: toAddress } = recipient;
     result.resolvedAddress = toAddress;
+    result.addressName = recipient.name;
+    result.domainAddressChain = recipient.domainAddressChain;
 
     const { address } = await fetchEvmWallet(accountId, chain);
 
@@ -282,6 +284,11 @@ export function buildTransaction(options: {
   const {
     from, to, amount, tokenAddress, payload, nft,
   } = options;
+
+  // Ethers resolves a domain by itself while it signs, and the result may differ from the address the user has confirmed
+  if (!isValidAddress(to)) {
+    throw new Error('The recipient of a transaction must be an address');
+  }
 
   if (nft) {
     const [contractAddress, tokenId] = nft.address.split('/');

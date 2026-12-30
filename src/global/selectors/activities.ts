@@ -1,7 +1,9 @@
 import type { ApiActivity, ApiActivityTimestamps, ApiChain } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
-import { getActivityContinuationTimestamp, getIsTxIdLocal, parseTxId } from '../../util/activities';
+import {
+  buildBackendSwapId, buildLocalTxId, getActivityContinuationTimestamp, getIsTxIdLocal, parseTxId,
+} from '../../util/activities';
 import { compact, mapValues } from '../../util/iteratees';
 import { selectAccountState } from './accounts';
 
@@ -67,6 +69,16 @@ export function selectActivityIdByHashSlow(global: GlobalState, accountId: strin
   const { byId = {}, idsMain = [] } = selectAccountState(global, accountId)?.activities ?? {};
 
   return idsMain.find((id) => byId[id]?.externalMsgHashNorm === hash || parseTxId(id).hash === hash);
+}
+
+/**
+ * The stored row of a swap by its backend id, hidden or not: the backend's own, or the local one that stands for it until
+ * that comes
+ */
+export function selectSwapByBackendId({ byId }: NonNullable<AccountState['activities']>, swapId: string) {
+  const activity = byId[buildBackendSwapId(swapId)] ?? byId[buildLocalTxId(swapId)];
+
+  return activity?.kind === 'swap' ? activity : undefined;
 }
 
 export function selectIsHistoryEndReached(global: GlobalState, accountId: string, tokenId?: string) {

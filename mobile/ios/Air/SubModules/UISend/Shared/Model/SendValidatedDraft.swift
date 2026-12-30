@@ -6,4 +6,6 @@ struct SendValidatedRecipient: Equatable, Sendable {
     let addressName: String?
     let isScam: Bool
     let error: ApiAnyDisplayError?
+    /// See `domainAddressChain` of `ApiCheckTransactionDraftResult`
+    var domainAddressChain: ApiChain? = nil
 }

@@ -157,7 +157,7 @@ export function buildPositionChartAnnotations(
       key,
       time: fill.time / SECOND,
       price: Number(fill.px),
-      ...getChartMarkerAppearance(fill),
+      tone: getChartMarkerTone(fill),
     }));
 
   const { entryPx, liquidationPx } = position.raw;
@@ -343,11 +343,8 @@ function isEntryPrice(price?: string, entryPrice?: string) {
     );
 }
 
-function getChartMarkerAppearance({
-  eventKind, isPartialLiquidation, positionSide,
-}: ApiPerpsFill): Pick<PlotMarker, 'icon' | 'tone'> {
-  if (eventKind === 'liquidated' || isPartialLiquidation) return { icon: 'icon-exclamation', tone: 'negative' };
+function getChartMarkerTone({ eventKind, isPartialLiquidation, positionSide }: ApiPerpsFill): PlotMarker['tone'] {
+  if (eventKind === 'liquidated' || isPartialLiquidation) return 'negative';
 
-  const isBuy = (eventKind === 'opened' || eventKind === 'increased') === (positionSide === 'long');
-  return isBuy ? { icon: 'icon-trend-up', tone: 'positive' } : { icon: 'icon-trend-down', tone: 'negative' };
+  return (eventKind === 'opened' || eventKind === 'increased') === (positionSide === 'long') ? 'positive' : 'negative';
 }

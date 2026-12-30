@@ -9,6 +9,7 @@ struct ConfirmedNftSend: Sendable {
     let submission: NftSendSubmission
     let explainedFee: ExplainedTransferFee?
     let isScamRecipient: Bool
+    let domainAddressChain: ApiChain?
     let isTransferPayloadAvailable: Bool
     private let flow: NftSendFlow
 
@@ -18,6 +19,7 @@ struct ConfirmedNftSend: Sendable {
         submission: NftSendSubmission,
         explainedFee: ExplainedTransferFee? = nil,
         isScamRecipient: Bool = false,
+        domainAddressChain: ApiChain? = nil,
         isTransferPayloadAvailable: Bool,
         flow: NftSendFlow
     ) {
@@ -26,6 +28,7 @@ struct ConfirmedNftSend: Sendable {
         self.submission = submission
         self.explainedFee = explainedFee
         self.isScamRecipient = isScamRecipient
+        self.domainAddressChain = domainAddressChain
         self.isTransferPayloadAvailable = isTransferPayloadAvailable
         self.flow = flow
     }

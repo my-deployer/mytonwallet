@@ -238,6 +238,7 @@ export async function buildTokenTransfer(options: {
   forwardAmount?: bigint;
   isLedger?: boolean;
   signal?: AbortSignal;
+  demand?: FetchDemand;
 }) {
   const {
     network,
@@ -249,30 +250,31 @@ export async function buildTokenTransfer(options: {
     forwardAmount = TOKEN_TRANSFER_FORWARD_AMOUNT,
     isLedger,
     signal,
+    demand,
   } = options;
   let { payload } = options;
 
   const tokenWalletAddress = signal
-    ? await fetchTokenWalletAddress(network, fromAddress, tokenAddress, signal)
-    : await resolveTokenWalletAddress(network, fromAddress, tokenAddress);
+    ? await fetchTokenWalletAddress(network, fromAddress, tokenAddress, signal, demand)
+    : await resolveTokenWalletAddress(network, fromAddress, tokenAddress, demand);
   const token = getTokenByAddress(tokenAddress)!;
 
   const {
     isTokenWalletDeployed = !!(await (signal
-      ? fetchIsAddressInitialized(network, tokenWalletAddress, signal)
-      : isAddressInitialized(network, tokenWalletAddress))),
+      ? fetchIsAddressInitialized(network, tokenWalletAddress, signal, demand)
+      : isAddressInitialized(network, tokenWalletAddress, demand))),
     isMintlessClaimed,
     mintlessTokenBalance,
     customPayload,
     stateInit,
   } = await getMintlessParams({
-    network, fromAddress, token, tokenWalletAddress, shouldSkipMintless, signal,
+    network, fromAddress, token, tokenWalletAddress, shouldSkipMintless, signal, demand,
   });
 
   if (isTokenWalletDeployed) {
     const realTokenAddress = signal
-      ? await fetchTokenAddress(network, tokenWalletAddress, signal)
-      : await resolveTokenAddress(network, tokenWalletAddress);
+      ? await fetchTokenAddress(network, tokenWalletAddress, signal, demand)
+      : await resolveTokenAddress(network, tokenWalletAddress, demand);
     if (tokenAddress !== realTokenAddress) {
       throw new Error('Invalid contract');
     }
@@ -302,7 +304,9 @@ export async function buildTokenTransfer(options: {
   );
 
   if (canUseMeasuredBudget) {
-    toncoinAmount = await getKnownTransferAmount(network, tokenWalletAddress, 'jetton', toncoinAmount, signal);
+    toncoinAmount = await getKnownTransferAmount(
+      network, tokenWalletAddress, 'jetton', toncoinAmount, signal, demand,
+    );
     // The legacy real-cost approximation must not exceed the entire attachment
     realAmount = realAmount > toncoinAmount ? toncoinAmount : realAmount;
   }
@@ -394,7 +398,7 @@ async function getMintlessParams(options: {
       ? fetchIsAddressInitialized(network, tokenWalletAddress, signal, demand)
       : isAddressInitialized(network, tokenWalletAddress, demand)));
     isMintlessClaimed = isTokenWalletDeployed
-      && await checkMintlessTokenWalletIsClaimed(network, tokenWalletAddress, signal);
+      && await checkMintlessTokenWalletIsClaimed(network, tokenWalletAddress, signal, demand);
 
     if (!isMintlessClaimed) {
       const data = await fetchMintlessTokenWalletData(token.customPayloadApiUrl!, fromAddress, signal);
@@ -426,9 +430,10 @@ export async function checkMintlessTokenWalletIsClaimed(
   network: ApiNetwork,
   tokenWalletAddress: string,
   signal?: AbortSignal,
+  demand?: FetchDemand,
 ) {
   const res = await raceWithAbortSignal(
-    () => getTonClient(network).runMethod(Address.parse(tokenWalletAddress), 'is_claimed'),
+    () => getTonClient(network, demand).runMethod(Address.parse(tokenWalletAddress), 'is_claimed'),
     signal,
   );
   return res.stack.readBoolean();

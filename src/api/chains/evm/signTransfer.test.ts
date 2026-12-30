@@ -2,14 +2,17 @@ import { encodeRlp, Transaction, Wallet } from 'ethers';
 
 import { ApiCommonError } from '../../types';
 
+import { fetchMaybeLedgerWallet } from '../../common/accounts';
 import { fetchPrivateKeyString } from './auth';
+import { signFilledTransactionWithLedger } from './hardware';
 import { signTransfer } from './sign';
 
-// Every account here keeps its key, so none signs on a Ledger
+// An account keeps its key unless a test makes it a Ledger one
 jest.mock('../../common/accounts', () => ({
   ...jest.requireActual('../../common/accounts'),
   fetchMaybeLedgerWallet: jest.fn(),
 }));
+jest.mock('./hardware', () => ({ signFilledTransactionWithLedger: jest.fn() }));
 jest.mock('./auth', () => ({
   fetchPrivateKeyString: jest.fn(),
   getSignerFromPrivateKey: (_network: string, privateKey: string) => {
@@ -36,6 +39,13 @@ function unsignedLegacyTx(chainId: number): string {
   }).unsignedSerialized;
 }
 
+function unsignedOwnAccountTx(data: string): string {
+  return Transaction.from({
+    chainId: POLYGON_MAINNET_ID, to: WALLET_ADDRESS, data, nonce: 5, gasLimit: 200_000n, maxFeePerGas: 1n,
+    maxPriorityFeePerGas: 1n,
+  }).unsignedSerialized;
+}
+
 const LEGACY_FIELDS = ['0x05', '0x3b9aca00', '0x5208', RECIPIENT, '0x0de0b6b3a7640000', '0x'];
 
 beforeEach(() => {
@@ -57,6 +67,25 @@ describe('signTransfer for a transaction a dApp serialized', () => {
 
     expect(result).toEqual({ error: ApiCommonError.Unexpected });
     expect(fetchPrivateKeyString).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('refuses a call to the account itself, which its smart account would run (Ledger: %s)', async (
+    isLedger,
+  ) => {
+    if (isLedger) {
+      jest.mocked(fetchMaybeLedgerWallet).mockResolvedValueOnce({ address: WALLET_ADDRESS.toLowerCase() } as never);
+    }
+
+    const result = await signTransfer('polygon', '0-mainnet', unsignedOwnAccountTx('0x34fcd5be'), 'token');
+
+    expect(result).toEqual({ error: ApiCommonError.Unexpected });
+    expect(signFilledTransactionWithLedger).not.toHaveBeenCalled();
+  });
+
+  it('signs a transfer without data to the account itself', async () => {
+    const result = await signTransfer('polygon', '0-mainnet', unsignedOwnAccountTx('0x'), 'token');
+
+    expect(result).toEqual([expect.objectContaining({ chain: 'polygon' })]);
   });
 
   it('refuses the mainnet chain id for a testnet account', async () => {

@@ -210,6 +210,49 @@ struct SwapRouteEstimateTests {
     }
 
     @Test
+    func `the reserve a deposit leaves in the wallet is not among the route's fees by chain`() async throws {
+        let monad = ApiChain.monad.nativeToken
+        let flow = makeFlow(
+            fetchEstimate: { _, _ in try decode(ApiSwapEstimateResponse.self, ["error": "Pair not found"]) },
+            fetchRouteEstimate: { _, _ in
+                try decode(ApiSwapRouteEstimateResult.self, makeExchangeFirstQuotePayload(selling: monad))
+            },
+            // Monad keeps 10 MON on a delegated account, and the transfer itself costs up to 0.0123 MON
+            fetchTransactionDraft: { _, _ in
+                try JSONDecoder().decode(ApiCheckTransactionDraftResult.self, from: Data("""
+                {
+                  "explainedFee": {
+                    "isGasless": false,
+                    "canTransferFullBalance": false,
+                    "fullFee": {
+                      "precision": "exact",
+                      "terms": {"native": "10000000000000000000"},
+                      "nativeSum": "10000000000000000000"
+                    }
+                  },
+                  "nativeReserve": "9987700000000000000"
+                }
+                """.utf8))
+            }
+        )
+        let account = SwapAccountSnapshot(account: MAccount(
+            id: ACCOUNT_ID, title: nil, type: .mnemonic,
+            byChain: [.monad: AccountChain(address: "eth-address"), .ethereum: AccountChain(address: "eth-address")]
+        ), balances: [monad.tokenId: 110 * powI64(10, 18)])
+
+        let update = try await flow.estimate(
+            makeInput(selling: TokenAmount(100 * powI64(10, 18), monad)),
+            changedFrom: .selling, swapType: .onChain, account: account
+        )
+
+        let result = try #require(update.stateUpdate)
+        #expect(result.routeQuote?.networkFeeByChain == ["ethereum": MDouble("0.0002")!, "monad": MDouble("0.0123")!])
+        // The wallet still has to hold the reserve
+        #expect(result.cexEstimate?.networkFee == 10)
+        #expect(result.cexEstimate?.isEnoughNative == true)
+    }
+
+    @Test
     func `a route refetch the backend refuses quotes the pair on its own`() async throws {
         let flow = makeFlow(
             fetchEstimate: { _, _ in
@@ -291,10 +334,13 @@ struct SwapRouteEstimateTests {
     )
 }
 
-private func makeInput(isQuotedAsRoute: Bool = false) -> SwapEstimateInput {
+private func makeInput(
+    selling: TokenAmount = TokenAmount(100_000_000_000, DUST),
+    isQuotedAsRoute: Bool = false
+) -> SwapEstimateInput {
     SwapEstimateInput(
         accountId: ACCOUNT_ID,
-        selling: TokenAmount(100_000_000_000, DUST),
+        selling: selling,
         buying: TokenAmount(0, ApiChain.ethereum.nativeToken),
         inputSource: .selling,
         isMaxAmount: false,
@@ -347,9 +393,9 @@ private func makeQuotePayload() -> [String: Any] {
     ]
 }
 
-/// DUST to TON through Changelly, then TON to ETH on a DEX, as the SDK answers a route whose first hop goes through an
-/// exchange, which the app prices as it prices a deposit to one
-private func makeExchangeFirstQuotePayload() -> [String: Any] {
+/// The sold token to TON through Changelly, then TON to ETH on a DEX, as the SDK answers a route whose first hop goes
+/// through an exchange, which the app prices as it prices a deposit to one
+private func makeExchangeFirstQuotePayload(selling token: ApiToken = DUST) -> [String: Any] {
     [
         "routeId": "route-2",
         "expiresAt": 1_900_000_000_000,
@@ -362,7 +408,7 @@ private func makeExchangeFirstQuotePayload() -> [String: Any] {
         "gasReserves": ["ethereum": "0.0002"],
         "hops": [
             [
-                "from": DUST.tokenId,
+                "from": token.tokenId,
                 "to": TONCOIN_TOKEN_ID,
                 "estimate": [
                     "route": "cex", "cexLabel": "changelly", "fromAmount": "100", "toAmount": "20", "swapFee": "0",

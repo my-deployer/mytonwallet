@@ -63,6 +63,7 @@ export const CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY = IS_BIOMETRIC_AUTH_SUPPORTED;
 export const DOES_BIOMETRICS_REPLACE_PASSCODE = CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY && !IS_ELECTRON;
 export const IS_DAPP_SUPPORTED = IS_EXTENSION || IS_ELECTRON;
 export const IS_VIEW_TRANSITION_SUPPORTED = typeof document.startViewTransition === 'function';
+export const IS_INERT_SUPPORTED = 'inert' in HTMLElement.prototype;
 
 // Note: As of 01-10-2025, Firefox extensions require `clipboardRead` permission in manifest to read data
 // Note: As of 22-02-2023, clipboard functionality is only available to the Telegram partners

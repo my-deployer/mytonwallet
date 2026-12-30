@@ -214,6 +214,13 @@ export async function prepareTransfer(runtime: HeadlessRuntime, wallet: WalletPr
       if (request.toInput !== resolvedAddress && request.toInput !== canonicalAddress) {
         facts.warnings.push(`The address was resolved from "${sanitizeText(request.toInput, 64)}"`);
       }
+      if (quote.domainAddressChain) {
+        const addressChainTitle = getChainTitle(quote.domainAddressChain);
+        facts.warnings.push(
+          `The domain has no address on ${chainConfig.title}, so its ${addressChainTitle} address is used. The `
+          + `recipient may have no access to it on ${chainConfig.title}`,
+        );
+      }
 
       return facts;
     },

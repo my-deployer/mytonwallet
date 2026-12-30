@@ -2,7 +2,8 @@ import type { LangCode } from '../../global/types';
 import type { CctpDepositReview } from '../chains/evm/providerPayment';
 import type { HyperliquidBookOrder } from '../common/hyperliquidBook';
 import type {
-  ApiBackendConfig, ApiChain, ApiFuturesRouteOpenClaim, ApiFuturesRouteOrderRequest, ApiOperation,
+  ApiBackendConfig, ApiChain, ApiFuturesRouteOpenClaim, ApiFuturesRouteOrderRequest, ApiFuturesRouteQuote,
+  ApiOperation,
   ApiPerpsActivityPageRequest,
   ApiPerpsAssetWithdrawalStatus,
   ApiPerpsBuildWithdrawalRequest,
@@ -219,6 +220,8 @@ type BalanceDepositReview = { accountId: string; address: string; expiresAt: num
     kind: 'converted';
     fromAddress: string;
     chain: ApiChain;
+    /** Asks the provider again whether the address still takes this deposit, and until when */
+    recheck: () => Promise<number>;
     transfer: ApiSubmitTransferOptions & { providerPayment: { expiresAt: number } };
   }
 );
@@ -262,6 +265,7 @@ export function destroyPerpsTrading() {
   registrationController = undefined;
   registeredWallets.clear();
   openMinimum = undefined;
+  routeCheck = undefined;
   failedOpenOrders.clear();
   destroyHyperliquidMarketData();
   destroyHyperliquidBook();
@@ -483,8 +487,8 @@ function findPerpsPosition(
 }
 
 const PERPS_QUOTE_TTL_MS = 60_000;
-// The route estimate's answer for an amount whose delivery the gas reserve takes whole
-const ROUTE_AMOUNT_TOO_SMALL = 'Too small amount';
+// What a deposit provider answers for less than it takes, and a route estimate for less than its gas reserve
+const SWAP_AMOUNT_TOO_SMALL = 'Too small amount';
 // After a removal, equity must cover at least 10% of the position value
 const PERPS_MARGIN_REMOVAL_MAX_LEVERAGE = 10;
 // The native estimate prices typical gas used. Alchemy reserves the full userOp gas limits before signing.
@@ -624,7 +628,9 @@ async function quoteSwapDeposit(
     );
     // The estimate set what the deposit credits, which has the limits of any addition
     if (exactAmount) {
-      assertSwapIncreaseDeposit(Big(finished.paymentAmount), position, limits, price, asset.szDecimals);
+      const paid = deposit.priceUsd
+        ? exactAmount.times(getPerpsOpenTokenPrice(deposit.tokenId, deposit.priceUsd)) : undefined;
+      assertSwapIncreaseDeposit(Big(finished.paymentAmount), position, limits, price, asset.szDecimals, paid);
     }
     return finished;
   }
@@ -759,6 +765,8 @@ function assertSwapIncreaseDeposit(
   limits: ApiPerpsLimits,
   price: Big,
   szDecimals: number,
+  // The dollars that credit `added`, which the minimum is named in
+  paid = added,
 ) {
   const collateral = Big(position.collateral);
   const depositMinimum = Big(limits.minIncreaseDepositUsdc).minus(PERPS_CCTP_FORWARD_FEE_USDC);
@@ -790,7 +798,7 @@ function assertSwapIncreaseDeposit(
   }
 
   throw Object.assign(new Error('PerpsAmountTooSmall'), {
-    minimumAmount: minimumAmount.toFixed(),
+    minimumAmount: minimumAmount.minus(collateral).times(paid).div(added).plus(collateral).toFixed(),
     ...(isMinimumExclusive ? { isMinimumExclusive: true } : undefined),
   });
 }
@@ -1496,10 +1504,26 @@ async function getDepositNetworkCost(
   return { gas, reserve, networkFeeLimit, originNetworkFee, feeFromBudget, sourcePrice, decimals };
 }
 
+const OPEN_CHECK_TTL_MS = 30_000;
+/** How long a form waits for what a swap guarantees before it goes on with the expected output. Review always waits */
+const OPEN_CHECK_WAIT_MS = 3_000;
+// How far the least deposit of a route may be from its share of the quoted one, as a part of it
+const LEAST_DEPOSIT_DRIFT = 0.005;
+// The most of a deposit's cost that counts as fixed, in USDC. A gas spike on Ethereum makes it several dollars
+const MAX_DEPOSIT_FIXED_COST = 10;
+const LEAST_DEPOSIT_RETRIES = 2;
+
 // One opening form shares its fee reserve and dry conversion across keystrokes. Review never reads this cache.
 let openMinimum: {
   key: string; expiresAt: number; pending: ReturnType<typeof readOpenMinimum>;
 } | undefined;
+
+type LeastDeliveryCheck = {
+  key: string; expiresAt: number; budget: Big; settled: Promise<void>; isUnanswered?: boolean; refusal?: Error;
+};
+
+// An amount whose least delivery makes an order vouches for every larger one of the same form. Review never reads it.
+let routeCheck: LeastDeliveryCheck | undefined;
 
 function openBookKey(quote: ApiPerpsQuote) {
   return JSON.stringify([
@@ -1557,12 +1581,59 @@ async function readOpenMinimum(
     const origin = 'error' in reverse ? undefined : readPositiveDecimal(reverse.originAmount);
     // Older backends and some routes only support exact input. Check the typed amount on those routes.
     if (!origin) return { cost, minimum: undefined };
-    minimum = origin.times(cost.sourcePrice);
+    const result = { cost, minimum: origin.times(cost.sourcePrice).plus(cost.feeFromBudget) };
+    // The reverse quote prices the expected output, while an order takes only what the swap guarantees
+    const check = quoteOpenBudget(accountId, address, { ...draft, amount: result.minimum.toFixed() }, asset, limits, {
+      fromAddress, swapSource: source, previewCost: cost,
+    }).catch((err: unknown) => {
+      const guaranteed = readRefusedMinimum(err);
+      if (guaranteed) result.minimum = guaranteed;
+      else logDebugError('readOpenMinimum', err);
+    });
+    await withTimeout(check, OPEN_CHECK_WAIT_MS, undefined);
+    return result;
   } else if (draft.funding !== 'balance') {
     minimum = minimum.plus(PERPS_CCTP_FORWARD_FEE_USDC);
     if (minimum.lt(limits.minOpenDepositUsdc)) minimum = Big(limits.minOpenDepositUsdc);
   }
   return { cost, minimum: minimum.plus(cost.feeFromBudget) };
+}
+
+function readRefusedMinimum(err: unknown) {
+  return err instanceof Error && err.message === 'PerpsAmountTooSmall'
+    ? readPositiveDecimal((err as { minimumAmount?: string }).minimumAmount) : undefined;
+}
+
+/** Whether the order is too small, as against a payment that got no quote */
+function isSizeRefusal(err: unknown): err is Error {
+  return err instanceof Error
+    && ['PerpsAmountTooSmall', 'PerpsOrderTooSmall', 'PerpsOrderSizeRounding', SWAP_AMOUNT_TOO_SMALL]
+      .includes(err.message);
+}
+
+/** Refuses an amount whose least delivery makes no order. Unanswered in time, it leaves the form to the quoted one. */
+async function checkLeastDelivery(key: string, budget: Big, quoteLeast: () => Promise<unknown>) {
+  const known = routeCheck;
+  if (known?.key === key && known.expiresAt > Date.now() && (known.isUnanswered || budget.gte(known.budget))) {
+    await known.settled;
+    if (!known.refusal) return;
+    if (budget.lte(known.budget)) throw known.refusal;
+  }
+
+  const answer = quoteLeast().then(() => true, (err: unknown) => {
+    if (!isSizeRefusal(err)) throw err;
+    check.refusal = err;
+    return true;
+  });
+  const check: LeastDeliveryCheck = {
+    key, budget, expiresAt: Date.now() + OPEN_CHECK_TTL_MS,
+    settled: withTimeout(answer, OPEN_CHECK_WAIT_MS, false).then((isAnswered) => {
+      check.isUnanswered = !isAnswered;
+    }),
+  };
+  routeCheck = check;
+  await check.settled;
+  if (check.refusal) throw check.refusal;
 }
 
 async function getOpenMinimum(accountId: string, draft: ApiPerpsDraftRequest) {
@@ -1586,7 +1657,7 @@ async function getOpenMinimum(accountId: string, draft: ApiPerpsDraftRequest) {
   ]);
   if (!openMinimum || openMinimum.key !== key || openMinimum.expiresAt <= Date.now()) {
     const pending = readOpenMinimum(accountId, address, draft, asset, limits, source, fromAddress);
-    openMinimum = { key, expiresAt: Date.now() + 30_000, pending };
+    openMinimum = { key, expiresAt: Date.now() + OPEN_CHECK_TTL_MS, pending };
     void pending.catch(() => {
       if (openMinimum?.pending === pending) openMinimum = undefined;
     });
@@ -1629,8 +1700,8 @@ function canRoutePayFor(draft: ApiPerpsDraftRequest) {
  * budget of an open, or the dollars an increase adds to the collateral. The token is quoted as a swap to the native
  * coin of its chain, and the order is quoted for what the swap leaves of that coin past the gas reserve, so the
  * position gets less than the typed dollars by the cost of the swap. Nothing is reserved, as the order is built only
- * once the swap delivered. A review also quotes the order at the least the swap may deliver: the least the order is
- * sent for, and an amount whose least delivery makes no order is refused before anything swaps.
+ * once the swap delivered. The order is also quoted at the least the swap may deliver, which a review shows as the
+ * least the order is sent for. The form and the review both refuse an amount whose least delivery makes no order.
  */
 async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, isReview: boolean) {
   const deposit = draft.depositFrom!;
@@ -1682,12 +1753,12 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
   });
   if ('error' in route) {
     throw buildPerpsPaymentError(
-      route.error === ROUTE_AMOUNT_TOO_SMALL ? 'PerpsAmountTooSmall' : 'PerpsRouteUnavailable', deposit,
+      route.error === SWAP_AMOUNT_TOO_SMALL ? 'PerpsAmountTooSmall' : 'PerpsRouteUnavailable', deposit,
     );
   }
 
   // The order for `spend` of the coin, out of a delivery of `delivered`
-  const quoteAt = async (spend: string, delivered: string, id: string) => {
+  const quoteAt = async (spend: string, delivered: string, id: string, preview?: PerpsPreviewEstimate) => {
     const amount = Big(spend).times(coinPrice!).round(2, Big.roundDown);
     if (!amount.gt(0)) throw new Error('PerpsAmountTooSmall');
 
@@ -1703,15 +1774,14 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
           priceUsd: coin.priceUsd,
           exactAmount: spend,
         },
-      }, id, id ? undefined : createPerpsPreviewEstimate(accountId, 'draft'), undefined, true);
+      }, id, preview, undefined, true);
     } catch (err) {
       // The user pays with the token, not with the coin it swaps to
       if (err instanceof Error && err.message === 'PerpsRouteUnavailable') {
         throw buildPerpsPaymentError(err.message, deposit);
       }
 
-      const minimum = err instanceof Error && err.message === 'PerpsAmountTooSmall'
-        ? readPositiveDecimal((err as { minimumAmount?: string }).minimumAmount) : undefined;
+      const minimum = readRefusedMinimum(err);
       // The least of the deposit: an increase is refused by the collateral that least addition makes
       const leastCredit = minimum?.minus(collateral);
       if (!leastCredit?.gt(0)) throw err;
@@ -1724,10 +1794,35 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
     }
   };
 
-  const { openFromSwap, increaseFromSwap, ...quote } = await quoteAt(
-    route.spendAmount, route.toAmount, isReview ? crypto.randomUUID() : '',
+  const preview = createPerpsPreviewEstimate(accountId, 'draft');
+  // Skips the pause between the estimates of a form, which would hold back the one shown
+  const quoteLeast = () => quoteAt(
+    route.spendMinAmount, route.toMinAmount, '', { ...preview, estimate: perpsEstimatePosition },
   );
-  const least = isReview ? await quoteAt(route.spendMinAmount, route.toMinAmount, '') : undefined;
+  // The least delivery goes first, as the minimum its refusal names is enough at any delivery
+  let least: ApiPerpsQuote | undefined;
+  const quoteReviewedLeast = () => quoteLeast().catch((err: unknown) => {
+    if (isSizeRefusal(err)) routeCheck = undefined;
+    throw err;
+  });
+  if (isReview) {
+    least = await quoteReviewedLeast();
+  } else {
+    const key = JSON.stringify([
+      accountId, draft.assetId, draft.side, draft.leverage, normalizePerpsSlippage(draft.slippage), deposit.tokenId,
+      // A refusal names the whole collateral to ask for
+      draft.editing && collateral.toFixed(2),
+    ]);
+    await checkLeastDelivery(key, budget, quoteLeast);
+  }
+  const { openFromSwap, increaseFromSwap, ...quote } = await quoteAt(
+    route.spendAmount, route.toAmount, isReview ? crypto.randomUUID() : '', isReview ? undefined : preview,
+  );
+
+  for (let count = 0; least && !isLeastOfRoute(least, quote, route, coinPrice!); count++) {
+    if (count === LEAST_DEPOSIT_RETRIES) throw buildPerpsPaymentError('PerpsRouteUnavailable', deposit);
+    least = await quoteReviewedLeast();
+  }
 
   const routed: ApiPerpsQuote = {
     ...quote,
@@ -1745,7 +1840,7 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
           depositAmount: least.paymentAmount,
           orderSize: least.orderSize,
           notional: draft.editing ? getLeastIncreasedNotional(quote, least, szDecimals) : least.notional,
-          collateral: least.estimatedCollateral ?? least.collateral,
+          collateral: getLeastCollateral(quote, least),
         },
       }),
     },
@@ -1753,6 +1848,35 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
   if (!draft.editing) routed.openPayment = getPerpsOpenPayment(routed, getTokenById);
 
   return routed;
+}
+
+/**
+ * Whether the least deposit credits what its share of the route's coin does of the quoted one. The two are quoted one
+ * after another, so a price that moved in between makes a range that the slippage does not explain
+ */
+function isLeastOfRoute(
+  least: ApiPerpsQuote, quote: ApiPerpsQuote, route: ApiFuturesRouteQuote, coinPrice: number,
+) {
+  const part = Big(route.spendMinAmount).div(route.spendAmount);
+  const share = Big(quote.paymentAmount).times(part);
+  const drift = share.minus(least.paymentAmount);
+  // The least deposit pays the fixed cost of a deposit in full, not its share of it. The quote does not tell that cost
+  // apart, so all that the deposit loses of the coin's listed value stands in for it
+  const cost = Math.min(
+    Math.max(0, Number(route.spendAmount) * coinPrice - Number(quote.paymentAmount)), MAX_DEPOSIT_FIXED_COST,
+  );
+  const allowance = share.times(LEAST_DEPOSIT_DRIFT);
+
+  return drift.lte(allowance.plus(Big(1).minus(part).times(cost))) && drift.gte(allowance.times(-1))
+    && Big(least.paymentAmount).lte(quote.paymentAmount);
+}
+
+/** The collateral at the least deposit. An increase adds it to the position the review shows, as each quote reads its own */
+function getLeastCollateral({ previousCollateral }: ApiPerpsQuote, least: ApiPerpsQuote) {
+  const collateral = least.estimatedCollateral ?? least.collateral;
+  if (!previousCollateral || !least.previousCollateral) return collateral;
+
+  return Big(collateral).minus(least.previousCollateral).plus(previousCollateral).toFixed();
 }
 
 /**
@@ -1793,8 +1917,7 @@ async function previewDirectOpen(accountId: string, draft: ApiPerpsDraftRequest,
     if (amount.gt(available)) throw new Error('PerpsInsufficientBalance');
   }
   let depositAmount: string | undefined;
-  // A reverse quote prices the expected output. Within 5% of it, verify the guaranteed output of the actual
-  // input too. This range only controls when to ask for a second quote, never the minimum or allowed slippage.
+  // The shared minimum was quoted for another amount and may be seconds old. Near it, quote the typed amount too.
   if (depositFrom && (!minimum || amount.minus(minimum).abs().lte(minimum.times('0.05')))) {
     const allocation = await quoteOpenBudget(accountId, address, draft, asset, limits, {
       fromAddress, swapSource: source, previewCost: cost,
@@ -1852,6 +1975,7 @@ async function quoteOpenBudget(
   const budget = readPositiveDecimal(draft.amount);
   if (!budget || draft.editing) throw new Error('PerpsInvalidAmount');
 
+  const formMinimum = openMinimum;
   const deposit = draft.depositFrom;
   const { gas, reserve, networkFeeLimit, originNetworkFee, feeFromBudget, sourcePrice, decimals }
     = previewCost ?? await getDepositNetworkCost(accountId, address, budget, draft, {
@@ -1899,6 +2023,8 @@ async function quoteOpenBudget(
     let minimum = minimumCredit.plus(bridgeFee);
     if (bridgeFee && minimum.lt(limits.minOpenDepositUsdc)) minimum = Big(limits.minOpenDepositUsdc);
     if (deposit && gross.gt(0)) minimum = minimum.times(amount).times(sourcePrice).div(gross);
+    // The form must not accept again what its review has refused
+    if (!previewCost && openMinimum === formMinimum) openMinimum = undefined;
     throw Object.assign(new Error('PerpsAmountTooSmall'), { minimumAmount: minimum.plus(feeFromBudget).toFixed() });
   }
   return { ...allocation, ...funding, expiresAt: undefined };
@@ -2916,6 +3042,7 @@ async function executeReviewedOrder(
       // The swap of a route is done by now, and its review set no limit on the deposit of an increase. A fee that moved
       // after this quote must not leave the user with the swapped coin and no increase
       networkFeeLimit: handoff && quote.increaseFromSwap ? undefined : quote.networkFeeLimit,
+      reviewExpiresAt: quote.expiresAt,
       beforeSigning: handoff?.beforeSigning,
       onOriginFeeExceeded: (fee: bigint) => {
         if (quote.swapDeposit) {
@@ -3933,6 +4060,7 @@ async function prepareConvertedBalanceDeposit(
     expiresAt: providerPayment.expiresAt,
     fromAddress,
     chain,
+    recheck: () => checkSwapDepositAddress(accountId, address, origin, quoted, amount),
     transfer: { ...transfer, providerPayment, maxFee: fee, realFee: draft.explainedFee?.realFee?.nativeSum },
   });
   return review;
@@ -3976,9 +4104,15 @@ async function submitConvertedBalanceDeposit(
   }
   await readUnifiedDepositState(address);
   if (saved.address !== address || saved.fromAddress !== source) throw new Error('PerpsReviewChanged');
+  // The review may stay open while the address is paid or retired, so the provider is asked again before sending
+  const expiresAt = Math.min(saved.expiresAt, await saved.recheck());
   const { submitTransfer } = await import('./transfer');
-  if (saved.expiresAt <= Date.now()) throw new Error('PerpsQuoteExpired');
-  return submitTransfer(saved.chain, { ...saved.transfer, enclaveToken });
+  if (expiresAt <= Date.now()) throw new Error('PerpsQuoteExpired');
+  return submitTransfer(saved.chain, {
+    ...saved.transfer,
+    providerPayment: { ...saved.transfer.providerPayment, expiresAt },
+    enclaveToken,
+  });
 }
 
 /** A unified balance needs only the CCTP transfer. There is no order to execute or spot-to-perp action to sign. */

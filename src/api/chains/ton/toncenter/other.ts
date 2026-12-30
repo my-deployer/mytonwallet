@@ -32,13 +32,14 @@ export async function fetchAddressBook(
   network: ApiNetwork,
   addresses: string[],
   signal?: AbortSignal,
+  demand?: FetchDemand,
 ): Promise<AddressBook> {
   const chunks = split(addresses, ADDRESS_BOOK_CHUNK_SIZE);
 
   const results = await Promise.all(chunks.map((chunk) => {
     return callToncenterV3(network, '/addressBook', {
       address: chunk,
-    }, signal);
+    }, signal, demand);
   }));
 
   return results.reduce((acc, value) => {

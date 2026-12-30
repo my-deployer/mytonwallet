@@ -19,7 +19,7 @@ import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import androidx.core.view.isGone
-import androidx.core.widget.NestedScrollView
+import androidx.core.view.updatePadding
 import androidx.lifecycle.ViewModelProvider
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
@@ -46,6 +46,7 @@ import io.mywallet.app_air.uicomponents.viewControllers.selector.cells.TokenSele
 import io.mywallet.app_air.uicomponents.widgets.ExpandableFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WAlertLabel
 import io.mywallet.app_air.uicomponents.widgets.WButton
+import io.mywallet.app_air.uicomponents.widgets.WScrollView
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uicomponents.widgets.lockView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
@@ -56,6 +57,7 @@ import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeCo
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.uiswap.screens.cex.SwapSendAddressOutputVC
 import io.mywallet.app_air.uiswap.screens.cex.receiveAddressInput.SwapReceiveAddressInputVC
+import io.mywallet.app_air.uiswap.screens.swap.helpers.rateWarningMessage
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapDetailsVisibility
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapEstimateResponse
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapHint
@@ -71,7 +73,6 @@ import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletbasecontext.utils.boldSubstring
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
@@ -83,6 +84,7 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import java.lang.ref.WeakReference
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.math.max
@@ -121,11 +123,7 @@ class SwapVC(
 
     override val shouldDisplayBottomBar = false
 
-    private val scrollView = NestedScrollView(context).apply {
-        id = View.generateViewId()
-        overScrollMode = NestedScrollView.OVER_SCROLL_ALWAYS
-        isVerticalScrollBarEnabled = false
-    }
+    private val scrollView = WScrollView(WeakReference(this))
     private val contentLayout = FrameLayout(context)
     private val linearLayout = LinearLayout(context)
 
@@ -323,10 +321,7 @@ class SwapVC(
             toEndPx(continueButton, 20.dp + systemBarEndInset)
             toBottomPx(
                 continueButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+                20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
             )
             topToTop(
                 bottomReversedCornerViewUpsideDown,
@@ -426,7 +421,7 @@ class SwapVC(
 
         collectFlow(swapViewModel.simulatedSwapFlow) { est ->
             if (est?.shouldShowPriceImpactWarning == true) {
-                alertView.text = priceImpactWarningMessage(est.impact)
+                alertView.text = est.rateWarningMessage()
                 animateIn(alertView, ViewConstants.GAP.dp)
             } else {
                 animateOut(alertView)
@@ -512,6 +507,8 @@ class SwapVC(
         }
 
         collectFlow(swapViewModel.eventsFlow, this::onEvent)
+
+        swapViewModel.onScreenShown()
     }
 
     private fun switchableAccounts(): List<MAccount> = WalletCore.getAllAccounts().filter {
@@ -628,7 +625,7 @@ class SwapVC(
                 if (event.request.shouldShowPriceImpactWarning) {
                     showAlert(
                         title = LocaleController.getString("Warning"),
-                        text = priceImpactWarningMessage(event.request.impact),
+                        text = event.request.rateWarningMessage(),
                         button = LocaleController.getString("Trade"),
                         buttonPressed = {
                             showConfirm(event)
@@ -756,28 +753,28 @@ class SwapVC(
             lp.topMargin = 80.dp + topSpace
             swapAssetsButton.layoutParams = lp
         }
+        val obscuredBottom = max(
+            20.dp +
+                ViewConstants.BLOCK_RADIUS.dp.roundToInt() +
+                continueButton.buttonHeight +
+                (navigationController?.actionButtonInsetBottom() ?: 0),
+            navigationController?.imeInsetBottom ?: 0
+        )
         scrollView.setPaddingRelative(
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset,
             0,
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
-            20.dp +
-                ViewConstants.BLOCK_RADIUS.dp.roundToInt() +
-                continueButton.buttonHeight +
-                max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+            0
         )
+        contentLayout.updatePadding(bottom = obscuredBottom)
         scrollView.clipToPadding = false
+        scrollView.bottomObscuredInset = obscuredBottom
         view.setConstraints {
             toStartPx(continueButton, 20.dp + systemBarStartInset)
             toEndPx(continueButton, 20.dp + systemBarEndInset)
             toBottomPx(
                 continueButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+                20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
             )
         }
     }
@@ -879,21 +876,6 @@ class SwapVC(
             allowsAutoConfirm = allowsAutoConfirm
         )
         push(confirmActionVC)
-    }
-
-    private fun priceImpactWarningMessage(impact: Double?): CharSequence {
-        val impactValueText = LocaleController.getStringWithKeyValues(
-            "The exchange rate is below market value!",
-            listOf(
-                Pair("%value%", "$impact%")
-            )
-        )
-        val hintText =
-            LocaleController.getString(
-                "We do not recommend to perform an exchange, try to specify a lower amount."
-            )
-        val fullText = "$impactValueText\n$hintText"
-        return fullText.boldSubstring(impactValueText)
     }
 
     private fun performHintAction(hint: SwapHint) {

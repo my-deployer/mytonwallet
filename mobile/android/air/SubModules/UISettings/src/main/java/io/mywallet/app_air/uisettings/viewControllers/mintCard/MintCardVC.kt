@@ -29,6 +29,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -420,6 +421,11 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
             copy.recycle()
         }
 
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            updateVideoPlaybackForVisibility()
+        }
+
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -608,8 +614,6 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         updateDiscountNotice()
         updateTheme()
 
-        // Prefetch every card's video so all tabs play instantly (and offline).
-        MintCardVideoCache.precache(context, orderedTypes.map { it.type })
         WalletCore.registerObserver(this)
     }
 
@@ -1131,16 +1135,18 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
     private val pagerRecyclerView: RecyclerView?
         get() = viewPager.getChildAt(0) as? RecyclerView
 
+    private val visiblePagerBounds = Rect()
+
     private fun updateVideoPlaybackForVisibility() {
         val rv = pagerRecyclerView ?: return
         val pagerWidth = rv.width
-        if (pagerWidth <= 0) return
+        val pagerVisible =
+            pagerWidth > 0 && rv.isShown && rv.getGlobalVisibleRect(visiblePagerBounds)
         for (i in 0 until rv.childCount) {
             val poster = rv.getChildAt(i) as? MintCardPosterView ?: continue
-            val fullyOffscreen = poster.right <= 0 || poster.left >= pagerWidth
+            val fullyOffscreen = !pagerVisible || poster.right <= 0 || poster.left >= pagerWidth
             if (fullyOffscreen) {
                 poster.stopVideo()
-                poster.prepareVideo()
             } else {
                 poster.playVideo()
             }
@@ -1173,9 +1179,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
 
         override fun onViewAttachedToWindow(holder: SlideHolder) {
             if (holder.bindingAdapterPosition == viewPager.currentItem) {
-                holder.poster.playVideo()
-            } else {
-                holder.poster.prepareVideo()
+                holder.poster.doOnPreDraw { updateVideoPlaybackForVisibility() }
             }
         }
 

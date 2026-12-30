@@ -873,10 +873,11 @@ object WalletCore {
                                 update.isUpdating == true
                             )
 
-                            "balance" -> AccountStore.setUpdatingBalance(
-                                accountId,
-                                update.isUpdating == true
-                            )
+                            "balance" -> {
+                                val isUpdating = update.isUpdating == true
+                                AccountStore.setUpdatingBalance(accountId, isUpdating)
+                                if (!isUpdating) BalanceStore.onBalancesUpdateEnded(accountId)
+                            }
                         }
                         notifyEvent(WalletEvent.UpdatingStatusChanged)
                     }

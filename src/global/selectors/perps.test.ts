@@ -1,7 +1,10 @@
 import type {
   ApiBackendConfig,
+  ApiNft,
+  ApiNftCollection,
   ApiOperation,
   ApiPerpsAccountPosition,
+  ApiPerpsAccountSnapshot,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
   ApiPerpsOperationKind,
@@ -9,23 +12,36 @@ import type {
   ApiPerpsSnapshot,
 } from '../../api/types';
 import type { GlobalState, PerpsAccountSnapshot, PerpsTradeState } from '../types';
+import { AppState, ContentTab } from '../types';
 
 import * as config from '../../config';
 import { buildPerpsMarketFixture } from '../../../tests/helpers/perpsMarket';
 import { INITIAL_STATE } from '../initialState';
-import { updateAccountPerps, updatePerpsLiveContexts, updatePerpsMarket, updatePerpsSnapshot } from '../reducers/perps';
+import { updateCurrentAccountState } from '../reducers/misc';
+import {
+  markPerpsSnapshotLoadFailed,
+  updateAccountPerps,
+  updatePerpsLiveContexts,
+  updatePerpsMarket,
+  updatePerpsSnapshot,
+} from '../reducers/perps';
 import { selectOperationBannerKeys } from './operations';
 import {
   isPerpsPositionAtRisk,
   isPerpsSnapshotStale,
+  selectAccountPerps,
+  selectAccountPerpsEquity,
   selectCanReadPerps,
   selectHasOtherPerpsAccount,
   selectIsPerpsOnboardingExpected,
+  selectIsPerpsWalletBlockReading,
+  selectIsPerpsWalletBlockVisible,
   selectPerpsMarketAssetsById,
   selectPerpsOpenedTrade,
   selectPerpsTradeBlockReason,
   selectPerpsUnavailableReason,
   selectShouldShowPerpsOnboarding,
+  selectTotalBalancePerpsReading,
 } from './perps';
 
 type RegionAccess = ApiBackendConfig['perpsRegionAccess'];
@@ -471,6 +487,104 @@ describe('selectPerpsMarketAssetsById', () => {
   });
 });
 
+describe('selectAccountPerpsEquity', () => {
+  it('gives the equity of the current account\'s open positions unless Futures is known to be off', () => {
+    const global = buildGlobal();
+    const snapshot = selectAccountPerps(global, ACCOUNT_ID)!.snapshot!;
+    const withEquity = updatePerpsSnapshot(global, ACCOUNT_ID, { ...snapshot, totalEquity: '1234567' });
+
+    expect(selectAccountPerpsEquity(withEquity, ACCOUNT_ID)).toBe('1234567');
+    expect(selectAccountPerpsEquity({ ...withEquity, isFuturesEnabled: undefined }, ACCOUNT_ID)).toBe('1234567');
+    expect(selectAccountPerpsEquity({ ...withEquity, isFuturesEnabled: false }, ACCOUNT_ID)).toBeUndefined();
+  });
+
+  it('leaves out the cached positions of an account that is not current', () => {
+    const global = buildGlobal();
+    const snapshot = selectAccountPerps(global, ACCOUNT_ID)!.snapshot!;
+    const withEquity = updatePerpsSnapshot(global, ACCOUNT_ID, { ...snapshot, totalEquity: '1234567' });
+
+    expect(selectAccountPerpsEquity({ ...withEquity, currentAccountId: '1-mainnet' }, ACCOUNT_ID)).toBeUndefined();
+  });
+});
+
+describe('selectTotalBalancePerpsReading', () => {
+  it('polls the open positions where neither Home\'s positions block nor Futures reads them', () => {
+    const global = buildGlobal();
+
+    expect(selectTotalBalancePerpsReading(global)).toBeUndefined();
+    expect(selectTotalBalancePerpsReading({ ...global, isFuturesOpen: true })).toBeUndefined();
+    expect(selectTotalBalancePerpsReading({ ...global, areSettingsOpen: true })).toBe('poll');
+    expect(selectTotalBalancePerpsReading({ ...global, isExploreOpen: true })).toBe('poll');
+    expect(selectTotalBalancePerpsReading({ ...global, isPortfolioOpen: true })).toBe('poll');
+    // Adding or importing a wallet, which may leave Settings open under it in landscape
+    expect(selectTotalBalancePerpsReading({ ...global, appState: AppState.Auth, areSettingsOpen: true }))
+      .toBeUndefined();
+    expect(selectTotalBalancePerpsReading({ ...global, isFuturesEnabled: false, areSettingsOpen: true }))
+      .toBeUndefined();
+  });
+
+  it('loads them once for an account without open positions, and polls again after a failed load', () => {
+    const empty = { ...buildGlobal({ positions: [] }), isExploreOpen: true };
+    const missing = { ...buildGlobal({ hasSnapshot: false }), isExploreOpen: true };
+
+    expect(selectTotalBalancePerpsReading(empty)).toBe('once');
+    expect(selectTotalBalancePerpsReading(missing)).toBe('once');
+    expect(selectTotalBalancePerpsReading(markPerpsSnapshotLoadFailed(missing, ACCOUNT_ID))).toBe('poll');
+  });
+
+  it('polls them while a load misses some books, which may hold positions the balance leaves out', () => {
+    const empty = { ...buildGlobal({ positions: [] }), isExploreOpen: true };
+    const failed = markPerpsSnapshotLoadFailed(empty, ACCOUNT_ID);
+    const incompleteLoad = {
+      positions: [],
+      totalEquity: '0',
+      totalPnl: '0',
+      timestamp: 2,
+      unavailableDexs: ['xyz'],
+    } as ApiPerpsAccountSnapshot;
+
+    expect(selectTotalBalancePerpsReading(updatePerpsSnapshot(empty, ACCOUNT_ID, incompleteLoad))).toBe('poll');
+    // Such a load clears the failure of the one before it, and keeps polling all the same
+    const afterFailure = updatePerpsSnapshot(failed, ACCOUNT_ID, incompleteLoad);
+    expect(selectAccountPerps(afterFailure, ACCOUNT_ID)?.isSnapshotLoadFailed).toBeUndefined();
+    expect(selectTotalBalancePerpsReading(afterFailure)).toBe('poll');
+    expect(selectTotalBalancePerpsReading(updatePerpsSnapshot(
+      { ...buildGlobal({ hasSnapshot: false }), isExploreOpen: true }, ACCOUNT_ID, incompleteLoad,
+    ))).toBe('poll');
+  });
+
+  it('reads them under a token opened from the wallet, which hides the positions block in either layout', () => {
+    const global = updateCurrentAccountState(buildGlobal(), { currentTokenId: 'toncoin' });
+
+    expect(selectIsPerpsWalletBlockVisible(global)).toBe(false);
+    expect(selectTotalBalancePerpsReading(global)).toBe('poll');
+  });
+
+  it('reads them on a list of the wallet, where landscape may never have mounted the overview with the block', () => {
+    const global = buildGlobal({ positions: [] });
+    const buildWithState = (partial: Parameters<typeof updateCurrentAccountState>[1]) => (
+      updateCurrentAccountState(global, partial)
+    );
+    const collection = { address: 'collection' } as ApiNftCollection;
+    const lists = [
+      buildWithState({ activeContentTab: ContentTab.Assets }),
+      buildWithState({ activeContentTab: ContentTab.Activity }),
+      buildWithState({ activeContentTab: ContentTab.Nft }),
+      buildWithState({ activeContentTab: ContentTab.Overview, nfts: { currentCollection: collection } }),
+      buildWithState({ activeContentTab: ContentTab.Nft, nfts: { selectedNfts: [{ address: 'nft' } as ApiNft] } }),
+    ];
+
+    expect(selectIsPerpsWalletBlockReading(buildWithState({ activeContentTab: ContentTab.Overview }))).toBe(true);
+    expect(selectTotalBalancePerpsReading(buildWithState({ activeContentTab: ContentTab.Overview }))).toBeUndefined();
+    for (const list of lists) {
+      // In portrait the block stays under the list, and only stops reading
+      expect(selectIsPerpsWalletBlockVisible(list)).toBe(true);
+      expect(selectIsPerpsWalletBlockReading(list)).toBe(false);
+      expect(selectTotalBalancePerpsReading(list)).toBe('once');
+    }
+  });
+});
+
 function buildGlobal({
   isTestnet = false,
   hasArbitrum = true,
@@ -500,6 +614,7 @@ function buildGlobal({
 } = {}): GlobalState {
   let global: GlobalState = {
     ...INITIAL_STATE,
+    appState: AppState.Main,
     isFuturesEnabled: true,
     perpsRegionAccess: regionAccess,
     currentAccountId: ACCOUNT_ID,

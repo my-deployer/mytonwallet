@@ -1,4 +1,4 @@
-import React, { memo, useEffect } from '../../lib/teact/teact';
+import React, { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiBaseCurrency, ApiChain, ApiCurrencyRates } from '../../api/types';
@@ -13,6 +13,7 @@ import {
   selectCurrentCexProviderName,
   selectHasMultipleAccounts,
   selectIsGaslessPreferred,
+  selectIsSwapFromMultisigWallet,
   selectSwapTokens,
   selectSwapType,
   selectTradeCardCurrencies,
@@ -21,7 +22,7 @@ import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { bigintMultiplePercent } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { calculateTokenPrice } from '../../util/calculatePrice';
-import { findChainConfig } from '../../util/chain';
+import { findChainConfig, getIsSupportedChain } from '../../util/chain';
 import { fromDecimal, toDecimal } from '../../util/decimals';
 import { stopEvent } from '../../util/domEvents';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../../util/formatNumber';
 import { vibrate } from '../../util/haptics';
 import getSwapRate from '../../util/swap/getSwapRate';
+import { getRateWarning } from '../../util/swap/priceImpact';
 import { getIsOnRampToken, getTradePriceUsd } from '../../util/tokens';
 import { getOnRampProvider, RAMP_PROVIDER_NAMES } from '../main/modals/helpers/onRamp';
 
@@ -66,6 +68,7 @@ interface StateProps {
   tokens?: UserSwapToken[];
   swapType: SwapType;
   isGaslessPreferred: boolean;
+  isFromMultisigWallet: boolean;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   cardCurrencies: ApiBaseCurrency[];
@@ -96,6 +99,7 @@ function TokenTrade({
     limits,
     dieselStatus,
     priceImpact,
+    rateAboveMarket,
     slippage,
     swapHint,
     swapQuoteHint,
@@ -104,6 +108,7 @@ function TokenTrade({
   tokens,
   swapType,
   isGaslessPreferred,
+  isFromMultisigWallet,
   baseCurrency,
   currencyRates,
   cardCurrencies,
@@ -134,6 +139,7 @@ function TokenTrade({
 
   const isBuy = tradeDirection === 'buy';
   const isCardMode = Boolean(tradeCardCurrency);
+  const isMultisigBlocked = isFromMultisigWallet && !isCardMode;
 
   const {
     tokenIn,
@@ -145,15 +151,16 @@ function TokenTrade({
     canSubmit: canSubmitSwap,
     isAmountGreaterThanBalance,
     hasInsufficientFeeError,
+    isPairUnavailable,
     isPriceImpactError,
+    hasRateWarning,
     isCrosschain,
     isPriceImpactHidden,
-  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
+  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred, isFromMultisigWallet);
 
   const screenToken = isBuy ? tokenOut : tokenIn;
   const counterToken = isBuy ? tokenIn : tokenOut;
   const screenChain = screenToken?.chain as ApiChain | undefined;
-  const networkName = findChainConfig(screenChain)?.title;
 
   const fieldCurrency = tradeCardCurrency ?? baseCurrency;
   const currencyDecimals = CURRENCIES[fieldCurrency].decimals;
@@ -297,7 +304,8 @@ function TokenTrade({
     && (swapQuoteHint?.type === 'betterRate' || swapQuoteHint?.type === 'betterRateMinimum')
     ? swapQuoteHint : undefined;
   const hint = !isCardMode ? (errorType !== undefined ? swapHint : undefined) ?? quoteHint : undefined;
-  const isPriceImpactWarningShown = !isCardMode && !isPriceImpactHidden && isPriceImpactError;
+  const isPriceImpactWarningShown = !isCardMode && !isPriceImpactHidden && hasRateWarning;
+  const rateWarning = getRateWarning(lang, priceImpact ?? 0, rateAboveMarket);
   const isPriceImpactModalShown = isPriceImpactModalOpen && isPriceImpactWarningShown;
 
   // A new quote may drop the price impact below the threshold or report it as unknown while the warning is open
@@ -355,7 +363,7 @@ function TokenTrade({
 
     vibrate();
 
-    if (isPriceImpactError && !isPriceImpactHidden) {
+    if (hasRateWarning && !isPriceImpactHidden) {
       openPriceImpactModal();
       return;
     }
@@ -380,16 +388,29 @@ function TokenTrade({
     ? RAMP_PROVIDER_NAMES[getOnRampProvider(screenChain, tradeCardCurrency)]
     : undefined;
   const screenSymbol = screenToken?.symbol ?? '';
+
+  const buttonToken = useMemo(() => {
+    const networkName = findChainConfig(screenChain)?.title;
+    const ticker = normalizeTicker(screenSymbol);
+    if (!networkName || !ticker) return screenSymbol;
+
+    const hasOtherNetwork = tokens?.some((token) => (
+      token.chain !== screenChain && getIsSupportedChain(token.chain) && normalizeTicker(token.symbol) === ticker
+    ));
+
+    return hasOtherNetwork ? `${screenSymbol} (${networkName})` : screenSymbol;
+  }, [screenChain, screenSymbol, tokens]);
+
   let buttonLabel: string;
   if (rampProviderName) {
     buttonLabel = lang(isBuy ? 'Buy %token% via %provider%' : 'Sell %token% via %provider%', {
-      token: screenSymbol,
+      token: buttonToken,
       provider: rampProviderName,
     }) as string;
   } else {
     buttonLabel = lang(isBuy ? 'Buy %token%' : 'Sell %symbol%', {
-      token: screenSymbol,
-      symbol: screenSymbol,
+      token: buttonToken,
+      symbol: buttonToken,
     }) as string;
   }
 
@@ -487,8 +508,8 @@ function TokenTrade({
   function renderPriceImpactWarning() {
     return (
       <TradeNotice
-        title={lang('The exchange rate is below market value!', { value: `${priceImpact}%` })}
-        message={lang('We do not recommend to perform an exchange, try to specify a lower amount.')}
+        title={rateWarning.title}
+        message={rateWarning.message}
         isWarning
         className={styles.priceImpactWarning}
       />
@@ -535,10 +556,7 @@ function TokenTrade({
           {renderHeader()}
           <div className={styles.amountArea}>
             <div className={styles.amountBlock}>
-              <div className={styles.unitRow}>
-                {renderUnitChip()}
-                {networkName && <span className={styles.networkName}>{networkName}</span>}
-              </div>
+              {renderUnitChip()}
               {renderAmountField()}
             </div>
             {(!hint || hint.type === 'betterRate' || hint.type === 'betterRateMinimum') && renderFee()}
@@ -577,18 +595,22 @@ function TokenTrade({
               amountIn={amountIn}
               amountOut={amountOut}
               swapType={swapType}
-              isEstimating={isCardMode ? !isBuy && (cardMax.isLoading || isCardMaxPending) : isEstimating}
+              isEstimating={isCardMode
+                ? !isBuy && (cardMax.isLoading || isCardMaxPending)
+                : isEstimating && !isMultisigBlocked}
               isNotEnoughNative={!isCardMode && !isEnoughNative}
               isAmountGreaterThanBalance={!isCardMode && isAmountGreaterThanBalance}
               hasInsufficientFeeError={!isCardMode && hasInsufficientFeeError}
               dieselStatus={isCardMode ? undefined : dieselStatus}
               isSending={isLoading}
-              isPriceImpactError={!isCardMode && isPriceImpactError}
+              isPriceImpactError={!isCardMode && hasRateWarning}
               canSubmit={canSubmit}
               errorType={isCardMode ? undefined : errorType}
               limits={limits}
               label={buttonLabel}
-              errorText={cardErrorText}
+              errorText={isMultisigBlocked
+                ? lang('Multisig Sending Disabled')
+                : isPairUnavailable && !isCardMode ? lang('Unsupported Pair') : cardErrorText}
               kind={isBuy ? 'green' : 'red'}
             />
           </div>
@@ -598,13 +620,11 @@ function TokenTrade({
       <Modal
         isOpen={isPriceImpactModalShown}
         isCompact
-        title={lang('The exchange rate is below market value!', { value: `${priceImpact ?? 0}%` })}
+        title={rateWarning.title}
         titleClassName={styles.priceImpactModalTitle}
         onClose={closePriceImpactModal}
       >
-        <p className={modalStyles.text}>
-          {lang('We do not recommend to perform an exchange, try to specify a lower amount.')}
-        </p>
+        <p className={modalStyles.text}>{rateWarning.message}</p>
         <div className={modalStyles.buttons}>
           <Button className={modalStyles.button} onClick={closePriceImpactModal}>{lang('Cancel')}</Button>
           <Button isDestructive className={modalStyles.button} onClick={handlePriceImpactConfirm}>
@@ -631,6 +651,7 @@ export default memo(
         tokens: selectSwapTokens(global),
         swapType: selectSwapType(global),
         isGaslessPreferred: selectIsGaslessPreferred(global),
+        isFromMultisigWallet: selectIsSwapFromMultisigWallet(global),
         baseCurrency: global.settings.baseCurrency,
         currencyRates: global.currencyRates,
         cardCurrencies: selectTradeCardCurrencies(global),
@@ -644,6 +665,10 @@ export default memo(
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),
   )(TokenTrade),
 );
+
+function normalizeTicker(symbol: string) {
+  return symbol.replaceAll('₮', 'T').trim().toLowerCase();
+}
 
 /** Before the first quote arrives, the rate is taken from the token prices */
 function buildSwapExchangeRate(

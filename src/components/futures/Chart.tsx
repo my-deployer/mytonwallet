@@ -75,7 +75,7 @@ function Chart({
 
     const rate = Number(currency.rate);
     return {
-      markers: annotations.markers.map((marker) => ({ ...marker, price: marker.price * rate })),
+      markers: annotations.markers.map((marker) => ({ ...marker, price: marker.price && marker.price * rate })),
       levels: annotations.levels.map((level) => ({ ...level, price: level.price * rate })),
     };
   }, [annotations, currency.rate]);

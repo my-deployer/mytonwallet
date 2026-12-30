@@ -19,6 +19,7 @@ import type {
   ApiUpdateStaking,
   ApiVestingInfo,
   ApiWalletInfo,
+  EVMChain,
 } from '../types';
 
 /**
@@ -161,12 +162,17 @@ export type TransportGetMarketDataParams = {
 };
 
 /** Same payload as HTTP `GET /assets/prices`. */
-export type TransportGetAssetsPricesResult = {
+export type BackendTokenPrices = {
   catalogVersion: string;
   prices: Record<string, [number, number | null]>;
   rates?: ApiCurrencyRates;
   swapPolicyVersion?: string;
 };
+export type CompactTokenPrices = Omit<BackendTokenPrices, 'prices'> & {
+  pricesByIndex: (BackendTokenPrices['prices'][string] | null)[];
+  pricesHash: string;
+};
+export type TransportGetAssetsPricesResult = BackendTokenPrices | CompactTokenPrices;
 
 /** Same payload as HTTP `POST /assets`. */
 export type TransportGetNonBackendAssetsParams = {
@@ -320,10 +326,26 @@ export type BackendTransportTronEventMap = {
   account: TransportTronAccountEvent;
 };
 
+/** The wallet of an Ethereum account as the chain knows it */
+export type TransportEthereumAccountEvent = {
+  accountId: string;
+  /**
+   * The ENS domain the owner of the wallet has chosen to represent it, by each EVM chain for which the domain has the
+   * address of the wallet. Empty when there is none. The backend sends it exactly as ENS keeps it, normalized or not.
+   */
+  domainByChain: Partial<Record<EVMChain, string>>;
+};
+
+/** Ethereum events of the active account, heard through `sdk.ethereum.onEvent`. They come as the TON ones do. */
+export type BackendTransportEthereumEventMap = {
+  account: TransportEthereumAccountEvent;
+};
+
 /** The events of every chain that has its own, by chain */
 export type BackendTransportChainEventMaps = {
   ton: BackendTransportTonEventMap;
   tron: BackendTransportTronEventMap;
+  ethereum: BackendTransportEthereumEventMap;
 };
 
 /** What the events of a chain take from the subscription of the account, for the chains whose events take anything */
@@ -365,7 +387,8 @@ export type BackendTransportPushEventMap = {
     nfts?: Record<string, ApiNft>;
   };
 } & ChainPrefixed<'ton', BackendTransportChainEventMaps['ton']>
-& ChainPrefixed<'tron', BackendTransportChainEventMaps['tron']>;
+& ChainPrefixed<'tron', BackendTransportChainEventMaps['tron']>
+& ChainPrefixed<'ethereum', BackendTransportChainEventMaps['ethereum']>;
 
 /** TON chain RPCs exposed as `sdk.ton.*`; wire names keep the `ton:` prefix. */
 export type BackendTransportTonRpcMap = {
@@ -440,7 +463,7 @@ type BackendTransportCommonRpcMap = {
     result: ApiMarketAssetsResponse;
   };
   getAssetsPrices: {
-    params: undefined;
+    params: { format: 'compact-v1'; catalogVersion: string } | { format: 'full-retry' } | undefined;
     result: TransportGetAssetsPricesResult;
   };
   getNonBackendAssets: {

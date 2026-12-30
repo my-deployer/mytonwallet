@@ -7,10 +7,14 @@ const COMMIT_LINE_REGEX = /^commit=(\S+)$/m;
  * serving the app right now, so a reload could land on an error page and nothing is suggested.
  */
 export default function getAppReloadReason(buildInfo: string, runningCommit: string): AppReloadReason | undefined {
-  const servedCommit = buildInfo.match(COMMIT_LINE_REGEX)?.[1];
+  const servedCommit = getServedCommit(buildInfo);
   if (!servedCommit) return undefined;
 
   // With the same build served, the chunk failed on its own. Only a reload recovers it in Chromium,
   // which keeps a failed module fetch for the lifetime of the page.
   return servedCommit === runningCommit ? 'chunkLoadFailed' : 'buildOutdated';
+}
+
+export function getServedCommit(buildInfo: string) {
+  return buildInfo.match(COMMIT_LINE_REGEX)?.[1];
 }

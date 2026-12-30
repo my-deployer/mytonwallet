@@ -27,8 +27,8 @@ const TOKEN_ACTIONS = ['send', 'receive', 'fund', 'buy', 'sell', 'swap', 'stake'
 
 export type TokenAction = typeof TOKEN_ACTIONS[number];
 
-/** Reads `{action}/{token}` and `token/{token}/{action}` */
-export function parseTokenActionPath(pathname: string) {
+/** Explorer only needs the route, including `send/{chain}:{ticker}`, before the wallet resolves the target */
+export function matchTokenActionPath(pathname: string) {
   const parts = pathname.split('/').filter(Boolean);
   const isTokenFirst = parts.length === 3 && parts[0] === 'token';
   if (!isTokenFirst && parts.length !== 2) return undefined;
@@ -37,6 +37,14 @@ export function parseTokenActionPath(pathname: string) {
   const action = TOKEN_ACTIONS.find((tokenAction) => tokenAction === actionPart);
   if (!action) return undefined;
 
+  return { action, tokenPart, isTokenFirst };
+}
+
+export function parseTokenActionPath(pathname: string) {
+  const match = matchTokenActionPath(pathname);
+  if (!match) return undefined;
+
+  const { action, tokenPart, isTokenFirst } = match;
   const identifier = decodeURIComponent(tokenPart);
   // `send/{chain}:{address}` names a recipient, and `processSendDeeplink` tells it from `send/{chain}:{ticker}`
   if (!isTokenFirst && action === 'send' && identifier.includes(':')) return undefined;

@@ -571,9 +571,9 @@ final class CardSpoilerDustView: UIView {
     }
     #endif
     override func draw(_ rect: CGRect) {
-        // Layout/theme invalidation can request a raster draw after Metal starts.
-        // Keep that backing layer empty instead of compositing the dust twice.
-        guard metal?.alpha != 1 else { return }
+        // UIKit can invalidate this layer on an accent or layout change even when the amount is visible.
+        // Draw the fallback only while the cloud is showing and Metal hasn't presented its first frame.
+        guard !isHidden, metal?.alpha != 1 else { return }
         #if DEBUG
         rasterDrawCount += 1
         #endif

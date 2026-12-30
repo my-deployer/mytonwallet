@@ -21,6 +21,7 @@ export function updateCurrentTransferByCheckResult(global: GlobalState, result: 
       'diesel',
       'isToAddressNew',
       'resolvedAddress',
+      'domainAddressChain',
       'explainedFee',
     ]),
   });
@@ -75,6 +76,13 @@ export function updateCurrentTransferLoading(global: GlobalState, isLoading: boo
 }
 
 export function setCurrentTransferAddress(global: GlobalState, toAddress: string | undefined) {
+  // The form shows the resolved address and its name in place of the entered text
+  if (toAddress !== global.currentTransfer.toAddress) {
+    global = updateCurrentTransfer(global, {
+      resolvedAddress: undefined, domainAddressChain: undefined, toAddressName: undefined,
+    });
+  }
+
   global = updateCurrentTransfer(global, { toAddress, toAddressError: undefined });
 
   // Unless the user has filled the amount, the token should change to match the "to" address

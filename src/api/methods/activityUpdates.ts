@@ -16,7 +16,7 @@ import {
   reconcileActivityUpdate as projectActivityUpdate,
 } from '../common/activities/swapReconciler';
 import {
-  getSwapHistoryAddressByChain, swapGetHistory, swapGetHistoryByAddresses, swapItemToActivity,
+  ARE_SWAP_ROUTES_SHOWN, getSwapHistoryAddressByChain, swapGetHistory, swapGetHistoryByAddresses, swapItemToActivity,
 } from '../common/swap';
 import { isBackendTransportEnabled, isTransportServingChain } from '../transport/config';
 import { isSameTokenAddress } from './activityAddress';
@@ -158,7 +158,9 @@ async function fetchSwapRowsOfPendingTraces(
     pause(timeoutMs).then(() => []),
   ]);
 
-  return rows.map((row) => swapItemToActivity(row));
+  return rows.map((row) => swapItemToActivity(row))
+    // The history adds the row of the route to a hop, which an app that does not know routes did not ask for
+    .filter((row) => ARE_SWAP_ROUTES_SHOWN || getSwapRowKeys(row).some((key) => hashes.includes(key)));
 }
 
 async function fetchActiveCexPatchBeforeRender(

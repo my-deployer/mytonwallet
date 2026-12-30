@@ -335,19 +335,20 @@ it('stops fallback when price rates arrive and resumes immediately when they dis
 
   const priceRates = { ...CURRENCY_RATES, EUR: '0.95' };
   replies['/assets/prices'].text = JSON.stringify({ catalogVersion: 'empty', prices: {}, rates: priceRates });
-  await jest.advanceTimersByTimeAsync(MINUTE + 1);
+  await jest.advanceTimersByTimeAsync(5 * MINUTE);
   expect(currencyRateUpdates().at(-1)).toEqual({ type: 'updateCurrencyRates', rates: priceRates });
 
-  await jest.advanceTimersByTimeAsync(5 * (MINUTE + 1));
+  await jest.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(requestCount('/assets/prices')).toBe(3);
   expect(requestCount('/currency-rates')).toBe(1);
   replies['/assets/prices'].text = JSON.stringify({ catalogVersion: 'empty', prices: {} });
-  await jest.advanceTimersByTimeAsync(MINUTE + 1);
+  await jest.advanceTimersByTimeAsync(5 * MINUTE);
   expect(requestCount('/currency-rates')).toBe(2);
   expect(currencyRateUpdates().at(-1)).toEqual({ type: 'updateCurrencyRates', rates: CURRENCY_RATES });
 
   await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
   expect(requestCount('/currency-rates')).toBe(2);
-  await jest.advanceTimersByTimeAsync(2);
+  await jest.advanceTimersByTimeAsync(1);
   expect(requestCount('/currency-rates')).toBe(3);
 });
 
@@ -421,6 +422,36 @@ it.each(['/utils/get-config', '/staking/common'])(
     expect(readStakingSpy).not.toHaveBeenCalledWith('tron');
   },
 );
+
+it('polls prices every five minutes without focus and at once when it returns', async () => {
+  await startPolling();
+  setIsAppFocused(false);
+  await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
+  expect(requestCount('/assets/prices')).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(requestCount('/assets/prices')).toBe(2);
+
+  await jest.advanceTimersByTimeAsync(2 * MINUTE);
+  expect(requestCount('/assets/prices')).toBe(2);
+  setIsAppFocused(true);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(requestCount('/assets/prices')).toBe(3);
+
+  await jest.advanceTimersByTimeAsync(MINUTE);
+  expect(requestCount('/assets/prices')).toBe(4);
+});
+
+it.each(CATALOGS)('retries a failed first load of $path every minute without focus', async ({ path }) => {
+  setIsAppFocused(false);
+  replies[path].error = new Error('Offline');
+  await startPolling();
+  expect(requestCount(path)).toBe(DEFAULT_RETRIES);
+
+  delete replies[path].error;
+  await jest.advanceTimersByTimeAsync(MINUTE + 1);
+  expect(requestCount(path)).toBe(DEFAULT_RETRIES + 1);
+  expect(requestCount('/assets/prices')).toBe(1);
+});
 
 it('keeps catalog polling infrequent while the app is unfocused', async () => {
   setIsAppFocused(false);

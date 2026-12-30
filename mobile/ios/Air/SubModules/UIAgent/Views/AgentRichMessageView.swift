@@ -156,7 +156,7 @@ final class AgentRichMessageView: UIStackView {
             let view: UIView
             switch block {
             case .text(let text):
-                view = makeTextView(
+                let textView = makeTextView(
                     text: text,
                     textColor: textColor,
                     detectsLinks: detectsLinks,
@@ -165,6 +165,13 @@ final class AgentRichMessageView: UIStackView {
                     isArriving: isStreaming && index == blocks.count - 1,
                     onURLTap: onURLTap
                 )
+                // The blocks share one width, and a table narrower than the text would otherwise wrap the text to its own
+                let textWidth = textView.widthAnchor.constraint(
+                    greaterThanOrEqualToConstant: textView.measureTextWidth(upTo: maximumContentWidth)
+                )
+                textWidth.priority = .defaultHigh
+                textWidth.isActive = true
+                view = textView
             case .table(let table):
                 let tableView: AgentTableBlockView
                 if reusingTables, let existing = previous as? AgentTableBlockView,
@@ -326,6 +333,15 @@ private final class AgentRichTextView: UITextView, UITextViewDelegate {
         } else {
             accessibilityTraits.remove(.header)
         }
+    }
+
+    func measureTextWidth(upTo maximumWidth: CGFloat) -> CGFloat {
+        let size = attributedText.boundingRect(
+            with: CGSize(width: maximumWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        return min(ceil(size.width), maximumWidth)
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

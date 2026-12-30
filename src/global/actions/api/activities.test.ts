@@ -3,6 +3,7 @@ import './activities';
 import type { ApiSwapActivity, ApiTransactionActivity } from '../../../api/types';
 import type { GlobalState } from '../../types';
 
+import { makeRouteHopRow, makeRouteRow, makeSwapRoute } from '../../../../tests/helpers/swapRouteFixtures';
 import { callApi } from '../../../api';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
@@ -125,6 +126,91 @@ describe('fetchActivityDetails', () => {
     await Promise.all([first, second]);
 
     expect(callApi).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fetchActivityDetails of a swap of a route', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    (callApi as jest.Mock).mockReset();
+    (getGlobal as jest.Mock).mockImplementation(() => global);
+    (setGlobal as jest.Mock).mockImplementation((newGlobal: GlobalState) => {
+      global = newGlobal;
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function hold(currentActivityId: string, ...swaps: ApiSwapActivity[]) {
+    global = makeGlobal(currentActivityId);
+    global.byAccountId.acc.activities = { byId: Object.fromEntries(swaps.map((swap) => [swap.id, swap])) };
+  }
+
+  const getStored = (id: string) => global.byAccountId.acc.activities!.byId[id] as ApiSwapActivity;
+
+  // The details of a route that stops under the user stay at the hop
+  it.each(['running', 'stopped'] as const)('asks again for a hop while its %s route is open', async (state) => {
+    const hop = makeRouteHopRow({ cex: undefined, shouldLoadDetails: true });
+    hold('101::backend-swap', makeRouteRow({ route: makeSwapRoute({ state }) }), hop);
+    (callApi as jest.Mock).mockResolvedValueOnce(hop)
+      .mockResolvedValueOnce({ ...hop, networkFee: '0.07', shouldLoadDetails: undefined });
+
+    const loading = handler(global, {}, { id: hop.id });
+    await jest.advanceTimersByTimeAsync(RETRY_DELAY);
+    await loading;
+
+    expect(getStored(hop.id)).toMatchObject({ networkFee: '0.07', shouldHide: true });
+  });
+
+  describe('that moves on while they are read', () => {
+    const row = makeRouteRow({ status: 'pendingTrusted', shouldLoadDetails: true });
+    const hop = makeRouteHopRow({ cex: undefined, shouldLoadDetails: true });
+    const settled = {
+      status: 'completed' as const,
+      toAmount: '20.2',
+      extra: { reconciliation: {
+        sourceActionIds: [row.id, 'leg'], hiddenSourceActionIds: ['leg'], reason: 'ton-aggregated-swap' as const,
+      } },
+    };
+
+    /** Asks for the details of both swaps, and has the store move on to `next` before they come */
+    async function loadDetails(...next: ApiSwapActivity[]) {
+      hold(row.id, row, hop);
+      // The answer comes seconds later from the worker, a copy of the row that was sent
+      (callApi as jest.Mock).mockImplementation((_method: string, _accountId: string, activity: ApiSwapActivity) => (
+        new Promise((resolve) => {
+          const answer = { ...JSON.parse(JSON.stringify(activity)), networkFee: '0.07', shouldLoadDetails: undefined };
+          setTimeout(() => resolve(answer), 1000);
+        })
+      ));
+
+      const loading = Promise.all([handler(global, {}, { id: row.id }), handler(global, {}, { id: hop.id })]);
+      await jest.advanceTimersByTimeAsync(0);
+      hold(row.id, ...next);
+      await jest.advanceTimersByTimeAsync(1000);
+      await loading;
+    }
+
+    it('writes nothing back of what was known of the route when they were asked for', async () => {
+      const stopped = makeSwapRoute({ revision: 6, state: 'stopped' });
+      await loadDetails(
+        { ...row, ...settled, route: stopped }, { ...hop, routeSwapId: undefined, shouldHide: undefined },
+      );
+
+      expect(getStored(row.id)).toMatchObject({ ...settled, networkFee: '0.07', route: stopped });
+      expect(getStored(hop.id).networkFee).toBe('0.07');
+      expect(getStored(hop.id).routeSwapId).toBeUndefined();
+      expect(getStored(hop.id).shouldHide).toBeUndefined();
+    });
+
+    it('gives the loaded fee to a swap that settled meanwhile, its route as it was', async () => {
+      await loadDetails({ ...row, ...settled }, hop);
+
+      expect(getStored(row.id)).toMatchObject({ ...settled, networkFee: '0.07', route: { revision: 5 } });
+      expect(getStored(row.id).shouldLoadDetails).toBeUndefined();
+    });
   });
 });
 

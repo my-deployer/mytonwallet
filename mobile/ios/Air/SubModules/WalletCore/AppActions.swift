@@ -141,7 +141,6 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func showToken(accountSource: AccountSource, token: ApiToken, isInModal: Bool)
     static func showTokenByTokenId(_ tokenId: String)
     static func showUpgradeCard(accountContext: AccountContext)
-    static func preloadUpgradeCard()
     static func showWalletSettings()
     static func transitionToRootState(_ rootState: AppRootState, animationDuration: Double?)
 }
@@ -171,7 +170,6 @@ public extension AppActionsProtocol {
     static func showPerps(accountId: String, showsAllPositions: Bool) {
         showPerps(accountId: accountId, positionId: nil, showsAllPositions: showsAllPositions)
     }
-    static func preloadUpgradeCard() { }
 
     static func showAddWallet(network: ApiNetwork) {
         showAddWallet(network: network, sourceView: nil)

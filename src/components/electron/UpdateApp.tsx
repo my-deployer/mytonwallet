@@ -1,5 +1,5 @@
 import React, {
-  memo, useEffect, useState,
+  memo, useEffect, useRef, useSignal, useState,
 } from '../../lib/teact/teact';
 import { withGlobal } from '../../global';
 
@@ -9,9 +9,10 @@ import { ElectronEvent } from '../../electron/types';
 import { APP_NAME, PRODUCTION_URL } from '../../config';
 import buildClassName from '../../util/buildClassName';
 
-import useFlag from '../../hooks/useFlag';
+import useDerivedState from '../../hooks/useDerivedState';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import usePrevDuringAnimation from '../../hooks/usePrevDuringAnimation';
 import useShowTransition from '../../hooks/useShowTransition';
 
 import Spinner from '../ui/Spinner';
@@ -23,17 +24,62 @@ type StateProps = {
   appReloadReason?: AppReloadReason;
 };
 
+const FADE_DURATION = 150;
+
 function UpdateApp({ isAppUpdateAvailable, appReloadReason }: StateProps) {
   const lang = useLang();
 
   const [isElectronUpdateDownloaded, setIsElectronUpdateDownloaded] = useState(false);
   const [isElectronAutoUpdateEnabled, setIsElectronAutoUpdateEnabled] = useState(false);
-  const [isInstalling, markInstalling, unmarkInstalling] = useFlag(false);
+
+  // Read the pending operation synchronously to block a second click before Teact renders
+  const [getPendingUpdate, setPendingUpdate] = useSignal<'reload' | 'install' | undefined>();
+  const pendingUpdate = useDerivedState(getPendingUpdate);
+  const isUpdating = Boolean(pendingUpdate);
+  const shouldRenderSpinner = Boolean(usePrevDuringAnimation(pendingUpdate, FADE_DURATION));
+
+  const progressRef = useRef<HTMLDivElement>();
+  useEffect(() => {
+    if (pendingUpdate !== 'reload') return undefined;
+
+    let isWaiting = true;
+
+    function stopWaiting() {
+      isWaiting = false;
+      document.removeEventListener('visibilitychange', reload);
+    }
+
+    function reload() {
+      if (!isWaiting) return;
+
+      stopWaiting();
+
+      try {
+        window.location.reload();
+      } catch {
+        setPendingUpdate(undefined);
+      }
+    }
+
+    const fade = progressRef.current?.getAnimations?.()[0];
+    if (!fade || document.hidden) {
+      reload();
+      return undefined;
+    }
+
+    document.addEventListener('visibilitychange', reload);
+    void fade.finished.then(reload, reload);
+
+    return stopWaiting;
+  }, [pendingUpdate, setPendingUpdate]);
 
   useEffect(() => {
     const removeUpdateErrorListener = window.electron?.on?.(ElectronEvent.UPDATE_ERROR, () => {
       setIsElectronUpdateDownloaded(false);
-      unmarkInstalling();
+
+      if (getPendingUpdate() === 'install') {
+        setPendingUpdate(undefined);
+      }
     });
     const removeUpdateDownloadedListener = window.electron?.on?.(ElectronEvent.UPDATE_DOWNLOADED, () => {
       setIsElectronUpdateDownloaded(true);
@@ -45,38 +91,29 @@ function UpdateApp({ isAppUpdateAvailable, appReloadReason }: StateProps) {
       removeUpdateErrorListener?.();
       removeUpdateDownloadedListener?.();
     };
-  }, [unmarkInstalling]);
+  }, [getPendingUpdate, setPendingUpdate]);
 
   const handleClick = useLastCallback(async () => {
-    if (isInstalling) {
+    if (getPendingUpdate()) {
       return;
     }
 
-    // The running bundle has lost its chunks, which a reload fixes whatever the auto-update setting is.
-    // A downloaded update relaunches the app, which fixes it too.
-    if (appReloadReason && !isElectronUpdateDownloaded) {
-      window.location.reload();
-      return;
-    }
+    // Lost chunks require a reload even with auto-update disabled. Installing a package also relaunches the app.
+    const shouldReload = !isElectronUpdateDownloaded
+      && (appReloadReason || (isElectronAutoUpdateEnabled && isAppUpdateAvailable));
 
-    if (!isElectronAutoUpdateEnabled) {
+    if (shouldReload) {
+      setPendingUpdate('reload');
+    } else if (!isElectronAutoUpdateEnabled || !window.electron?.installUpdate) {
       window.open(`${PRODUCTION_URL}/get`, '_blank', 'noopener');
-      return;
-    }
+    } else if (isElectronUpdateDownloaded) {
+      setPendingUpdate('install');
 
-    if (isElectronUpdateDownloaded) {
-      // `quitAndInstall` applies the update before relaunching, which takes several seconds without any progress events
-      markInstalling();
       try {
-        await window.electron?.installUpdate?.();
+        await window.electron.installUpdate();
       } catch {
-        unmarkInstalling();
+        setPendingUpdate(undefined);
       }
-      return;
-    }
-
-    if (isAppUpdateAvailable) {
-      window.location.reload();
     }
   });
 
@@ -96,23 +133,20 @@ function UpdateApp({ isAppUpdateAvailable, appReloadReason }: StateProps) {
       ref={ref}
       className={buildClassName(
         styles.container,
-        isInstalling && styles.installing,
+        isUpdating && styles.installing,
       )}
-      aria-busy={isInstalling}
+      aria-busy={isUpdating}
       onClick={handleClick}
     >
-      {isInstalling ? (
-        <Spinner className={styles.spinner} />
-      ) : (
+      <div className={styles.text} aria-hidden={isUpdating}>
         <div className={styles.iconWrapper}>
           <i className={buildClassName('icon-update', styles.icon)} />
         </div>
-      )}
-
-      <div className={styles.text}>
-        {isInstalling
-          ? lang('Updating')
-          : isReloadOnly ? lang('Reload App') : lang('Update %app_name%', { app_name: APP_NAME })}
+        {isReloadOnly ? lang('Reload App') : lang('Update %app_name%', { app_name: APP_NAME })}
+      </div>
+      <div ref={progressRef} className={styles.text} aria-hidden={!isUpdating}>
+        {shouldRenderSpinner ? <Spinner className={styles.spinner} /> : <div className={styles.spinner} />}
+        {lang('Updating')}
       </div>
     </div>
   );

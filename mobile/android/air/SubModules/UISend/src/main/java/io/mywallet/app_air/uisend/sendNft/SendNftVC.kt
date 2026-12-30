@@ -107,13 +107,7 @@ class SendNftVC(context: Context, val nfts: List<ApiNft>) :
             onTextEntered = { keyword ->
                 hideSuggestions()
                 clearAddressFocus()
-                val addressInfo = viewModel.addressInfo
-                if (addressInfo?.input == keyword) {
-                    updateAddressOverlay(addressInfo, keyword)
-                } else {
-                    viewModel.onDestinationEntered(keyword)
-                }
-                suggestionsBoxView.search(keyword, true)
+                enterAddress(keyword)
             }
         ).apply {
             id = View.generateViewId()
@@ -425,7 +419,8 @@ class SendNftVC(context: Context, val nfts: List<ApiNft>) :
                     feeValue,
                     addressName = addressInputView.autocompleteResult?.name
                         ?: viewModel.addressName,
-                    isScam = viewModel.isScam || viewModel.addressInfo?.isScam == true
+                    isScam = viewModel.isScam || viewModel.addressInfo?.isScam == true,
+                    domainAddressWarning = viewModel.getDomainAddressWarning()
                 ),
                 nfts,
                 viewModel.inputComment
@@ -566,6 +561,24 @@ class SendNftVC(context: Context, val nfts: List<ApiNft>) :
 
     override fun addressSearchCandidatesChanged(enabled: Boolean) {
         suggestionsBoxView.isEnabled = enabled
+    }
+
+    private fun enterAddress(keyword: String) {
+        // The view auto-selects the only contact whose name, address or domain contains the text. For a domain that may
+        // be another recipient, and for the address a domain resolved to it would replace the domain and its lookup.
+        // The user can still tap a contact.
+        val resolvedLookup = viewModel.getLookupResolvedTo(keyword)
+        val addressInfo = viewModel.addressInfo?.takeIf { it.input == keyword } ?: resolvedLookup
+        if (addressInfo != null) {
+            updateAddressOverlay(addressInfo, addressInfo.input)
+        } else {
+            viewModel.onDestinationEntered(keyword)
+        }
+        suggestionsBoxView.search(
+            keyword,
+            autoselect = resolvedLookup == null &&
+                !MBlockchain.isValidDNSOnAnyChain(keyword.trim())
+        )
     }
 
     private fun clearAddressFocus() {

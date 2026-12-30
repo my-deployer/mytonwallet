@@ -76,6 +76,29 @@ struct TokenTradeHintTests {
         model.cardCurrency = .USD
         #expect(model.displayImpactWarning == nil)
     }
+
+    @Test
+    func `a rate above the market warns with its side and leaves no price impact`() async throws {
+        // 84 383 tokens priced like USDT for 0.22 TON, as DeDust valued them
+        let response = try decode([
+            "route": "dex", "from": TONCOIN_TOKEN_ID, "to": TON_USDT_TOKEN_ID,
+            "fromAmount": "0.222250015", "toAmount": "84383.004469", "swapFee": "0", "toMinAmount": "80163.854245",
+            "impact": 35_621_738.45, "isRateAboveMarket": true, "dieselStatus": DieselStatus.notAvailable.rawValue,
+            "networkFee": "0.01", "realNetworkFee": "0.01", "swapFeePercent": 0,
+            "ourFee": "0", "ourFeePercent": 0
+        ])
+        let model = makeTrade(direction: .sell, response: response)
+        try await waitForEstimate(model)
+
+        let warning = try #require(model.displayImpactWarning)
+        #expect(warning.gap == 35_621_738.45)
+        #expect(warning.isAboveMarket)
+        guard case .dex(let estimate) = response else {
+            Issue.record("The answer is not a DEX estimate")
+            return
+        }
+        #expect(estimate.knownImpact == 0)
+    }
 }
 
 @MainActor

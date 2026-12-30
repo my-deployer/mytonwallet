@@ -1,6 +1,7 @@
 import type { Vec3 } from './math';
 import type { GlassTint } from './surfaces';
 
+import { createReadableCanvas } from './canvas';
 import { mix3, scale3 } from './math';
 
 /** Where a logo's edge gives its color, in shares of the logo's radius */
@@ -11,10 +12,7 @@ const WHITE: Vec3 = [1, 1, 1];
 
 /** The colors of a coin's rim that go with the round `logo` on its faces, if it has a color near its edge */
 export function getEdgeTint(logo: HTMLCanvasElement): GlassTint | undefined {
-  const canvas = document.createElement('canvas');
-  canvas.width = SAMPLE_SIDE;
-  canvas.height = SAMPLE_SIDE;
-  const context = canvas.getContext('2d', { willReadFrequently: true })!;
+  const { context } = createReadableCanvas(SAMPLE_SIDE, SAMPLE_SIDE);
   context.imageSmoothingQuality = 'high';
   context.drawImage(logo, 0, 0, SAMPLE_SIDE, SAMPLE_SIDE);
   const { data } = context.getImageData(0, 0, SAMPLE_SIDE, SAMPLE_SIDE);
@@ -41,7 +39,7 @@ export function getEdgeTint(logo: HTMLCanvasElement): GlassTint | undefined {
 /** `picture` without the empty margins around its shape */
 export function trimPicture(picture: HTMLCanvasElement) {
   const { width, height } = picture;
-  const { data } = picture.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height);
+  const { data } = picture.getContext('2d')!.getImageData(0, 0, width, height);
   let left = width;
   let right = -1;
   let top = height;
@@ -57,10 +55,8 @@ export function trimPicture(picture: HTMLCanvasElement) {
   }
   if (right < 0) return picture;
 
-  const trimmed = document.createElement('canvas');
-  trimmed.width = right - left + 1;
-  trimmed.height = bottom - top + 1;
-  trimmed.getContext('2d')!.drawImage(picture, -left, -top);
+  const { canvas, context } = createReadableCanvas(right - left + 1, bottom - top + 1);
+  context.drawImage(picture, -left, -top);
 
-  return trimmed;
+  return canvas;
 }

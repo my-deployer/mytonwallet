@@ -94,7 +94,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
 
         var menuAnimationName: String? {
             switch self {
-            case .addon: nil
+            case .addon(let id): AppTabAddons.addon(for: id)?.menuAnimationName
             case .wallet: "tab_menu_wallet"
             case .market: "tab_menu_market"
             case .news: "tab_menu_news"

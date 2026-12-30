@@ -86,6 +86,7 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiTransactionError.UnsuccesfulTransfer:
       return '$action_status_unknown_description';
 
+    case ApiTransactionError.FeeTooHigh:
     case EvmSmartAccountError.UserOperationFailed:
       return 'Transfer was unsuccessful. Try again later.';
 

@@ -1484,15 +1484,45 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         guard !items.isEmpty || !existingActivities.isEmpty else { return }
 
         do {
-            let result = try await Api.fetchSwaps(accountId: accountId, items: items, existingActivities: existingActivities)
-            guard shouldHandleActivities(accountId: accountId) else { return }
-            let updatedIds = unique(applyFetchedCexSwaps(accountId: accountId, result: result))
-            if !updatedIds.isEmpty {
-                WalletCoreData.notify(event: .activitiesChanged(accountId: accountId, updatedIds: updatedIds, replacedIds: [:]))
-            }
+            _ = try await fetchAndApplySwaps(accountId: accountId, items: items, existingActivities: existingActivities)
         } catch {
             log.error("refreshPendingCexSwaps: \(error, .public)")
         }
+    }
+
+    /// The swap the backend names by its own ID (`swap:<id>`), as a push does. The details of a swap open on the row
+    /// held under its ID, which may be older than the one fetched, so the store takes what the SDK reconciled first.
+    public func fetchBackendSwap(accountId: String, swapId: String, chain: ApiChain?) async throws -> ApiSwapActivity? {
+        let backendId = swapId.hasPrefix("swap:") ? String(swapId.dropFirst("swap:".count)) : swapId
+        let held = (getAccountState(accountId).byId ?? [:]).values.filter {
+            $0.kind == .swap && $0.parsedTxId.hash == backendId
+        }
+        let existingActivities = selectCexSwapRefreshContextActivities(
+            accountId: accountId,
+            pendingCexSwaps: pendingCexSwapActivities(accountId: accountId),
+            priorityActivities: held
+        )
+        let result = try await fetchAndApplySwaps(
+            accountId: accountId,
+            items: [ApiFetchSwapItem(id: swapId, chain: chain)],
+            existingActivities: existingActivities
+        )
+        updatePendingCexSwapRefreshTask()
+        return result?.swaps.first { ApiActivity.swap($0).parsedTxId.hash == backendId }
+    }
+
+    private func fetchAndApplySwaps(
+        accountId: String,
+        items: [ApiFetchSwapItem],
+        existingActivities: [ApiActivity]
+    ) async throws -> ApiFetchSwapsResult? {
+        let result = try await Api.fetchSwaps(accountId: accountId, items: items, existingActivities: existingActivities)
+        guard shouldHandleActivities(accountId: accountId) else { return nil }
+        let updatedIds = unique(applyFetchedCexSwaps(accountId: accountId, result: result))
+        if !updatedIds.isEmpty {
+            WalletCoreData.notify(event: .activitiesChanged(accountId: accountId, updatedIds: updatedIds, replacedIds: [:]))
+        }
+        return result
     }
 
     private func selectCexSwapRefreshContextActivities(

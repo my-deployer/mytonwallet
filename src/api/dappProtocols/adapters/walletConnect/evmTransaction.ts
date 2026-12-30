@@ -5,11 +5,14 @@ import type { EvmTransactionParams } from './types';
 
 import { logDebugError } from '../../../../util/logs';
 import chains from '../../../chains';
+import { isOwnAccountCall } from '../../../chains/evm/smartAccount/signingDomain';
 import { isTransactionOnChain } from '../../../chains/evm/transactionChainId';
 import { getEvmProvider } from '../../../chains/evm/util/client';
 
 const WALLET_CONNECT_EVM_FEE_BUMP_PERCENT = 10n;
 const WALLET_CONNECT_EVM_GAS_LIMIT_BUMP_PERCENT = 25n;
+
+const OWN_ACCOUNT_CALL_MESSAGE = 'A call to the wallet address is not signed';
 
 type EvmFeeData = Awaited<ReturnType<ReturnType<typeof getEvmProvider>['getFeeData']>>;
 
@@ -41,6 +44,8 @@ export async function resolveWalletConnectEvmSerializedTx(options: {
     if (tx.isSigned() || !isTransactionOnChain(tx, network, chain)) {
       throw new Error('Invalid transaction fields');
     }
+
+    if (isOwnAccountCall(tx, signerAddress)) throw new Error(OWN_ACCOUNT_CALL_MESSAGE);
 
     const fromAddr = chains['ethereum'].normalizeAddress(signerAddress);
     const updated = tx.clone();
@@ -151,12 +156,17 @@ export async function resolveWalletConnectEvmSerializedTx(options: {
     }
   }
 
+  let serialized: string;
   try {
-    return evmTransactionParamsToUnsignedSerializedHex(txParamsForHex, caip2);
+    serialized = evmTransactionParamsToUnsignedSerializedHex(txParamsForHex, caip2);
   } catch (err) {
     logDebugError('walletConnect:evmTransactionParamsToUnsignedSerializedHex', err);
     throw new Error('Invalid transaction fields');
   }
+
+  if (isOwnAccountCall(Transaction.from(serialized), signerAddress)) throw new Error(OWN_ACCOUNT_CALL_MESSAGE);
+
+  return serialized;
 }
 
 /** Params without a `chainId` match: JSON-RPC makes it optional */

@@ -7,11 +7,12 @@ import { fetchJson } from '../../util/fetch';
 import { chains } from '../chains';
 import { ApiServerError } from '../errors';
 
-/** 1Click asset that credits the Hyperliquid perps balance, not HyperEVM and not spot. */
+/** 1Click asset that credits the Hyperliquid perps balance, not HyperEVM and not spot */
 const HYPERLIQUID_PERPS_USDC_ASSET = '1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054';
 const HYPERLIQUID_PERPS_USDC_DECIMALS = 8;
 const NEAR_INTENTS_TOKENS_URL = new URL('tokens', NEAR_INTENTS_STATUS_URL).href;
-const STATUS_TIMEOUT_MS = 10_000;
+// Two short attempts: the check runs inside a review that lasts a minute, and holds the account's balance lock
+const STATUS_FETCH_OPTIONS = { timeouts: 5_000, retries: 2 };
 
 type OneClickToken = { assetId?: unknown; blockchain?: unknown; contractAddress?: unknown };
 
@@ -26,7 +27,8 @@ type OneClickStatus = {
 /**
  * Refuses a deposit address unless 1Click itself says its unpaid quote credits `recipient` and refunds `refundTo`.
  * 1Click pays the recipient of the quote whatever wallet funds the address, so the address decides where funds go.
- * Returns the quote's deadline, past which 1Click no longer honours the address.
+ * Returns when 1Click stops crediting a payment: the start of refunds, the quote's deadline or the time its address
+ * goes inactive, whichever comes first.
  */
 export async function assertNearIntentsDepositIntegrity(
   deposit: { depositAddress: string; depositMemo?: string },
@@ -45,9 +47,9 @@ export async function assertNearIntentsDepositIntegrity(
         NEAR_INTENTS_STATUS_URL,
         { depositAddress: deposit.depositAddress, depositMemo: memo },
         undefined,
-        { timeouts: STATUS_TIMEOUT_MS },
+        STATUS_FETCH_OPTIONS,
       ),
-      fetchJson<OneClickToken[]>(NEAR_INTENTS_TOKENS_URL, undefined, undefined, { timeouts: STATUS_TIMEOUT_MS }),
+      fetchJson<OneClickToken[]>(NEAR_INTENTS_TOKENS_URL, undefined, undefined, STATUS_FETCH_OPTIONS),
     ]);
   } catch (err) {
     // 1Click answers 404 for an address none of its quotes issued
@@ -63,7 +65,10 @@ export async function assertNearIntentsDepositIntegrity(
     : undefined;
 
   try {
-    const deadline = Date.parse(String(quote?.deadline));
+    const inactive = quote?.timeWhenInactive;
+    const inactiveAt = inactive === undefined ? Infinity : Date.parse(typeof inactive === 'string' ? inactive : '');
+    const refundsAt = Date.parse(typeof request?.deadline === 'string' ? request.deadline : '');
+    const deadline = Math.min(refundsAt, Date.parse(String(quote?.deadline)), inactiveAt);
     if (
       answer.status === 'PENDING_DEPOSIT'
       && request && quote

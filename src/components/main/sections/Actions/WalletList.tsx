@@ -7,6 +7,7 @@ import type { Layout } from '../../../../hooks/useMenuPosition';
 import { type Account, AccountSelectorState, type GlobalState } from '../../../../global/types';
 
 import {
+  selectAccountPerpsEquity,
   selectCurrentAccountId,
   selectNetworkAccounts,
   selectOrderedAccounts,
@@ -39,6 +40,7 @@ type StateProps = {
   byAccountId: GlobalState['byAccountId'];
   tokenInfo: GlobalState['tokenInfo'];
   stakingDefault: ApiStakingState;
+  currentAccountPerpsEquity?: string;
   currencyRates: ApiCurrencyRates;
   currentAccountId?: string;
   baseCurrency: ApiBaseCurrency;
@@ -63,6 +65,7 @@ function WalletList({
   byAccountId,
   tokenInfo,
   stakingDefault,
+  currentAccountPerpsEquity,
   currencyRates,
   currentAccountId,
   baseCurrency,
@@ -96,6 +99,8 @@ function WalletList({
     baseCurrency,
     currencyRates,
     stakingDefault,
+    currentAccountId,
+    currentAccountPerpsEquity,
   });
 
   const handleSwitchAccount = useLastCallback((accountId: string) => {
@@ -209,6 +214,7 @@ export default memo(withGlobal<OwnProps>(
       byAccountId: global.byAccountId,
       tokenInfo: global.tokenInfo,
       stakingDefault: global.stakingDefault,
+      currentAccountPerpsEquity: currentAccountId ? selectAccountPerpsEquity(global, currentAccountId) : undefined,
       currencyRates: global.currencyRates,
       currentAccountId,
       baseCurrency,

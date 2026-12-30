@@ -67,9 +67,9 @@ struct SwapRouteDetailsView: View {
                 .foregroundStyle(Color.air.secondaryLabel)
         } value: {
             HStack(spacing: 3) {
-                Text(verbatim: quote.impact < 0 ? "—" : formatPercent(quote.impact / 100, decimals: 1, showPlus: false))
+                Text(verbatim: quote.knownImpact.map { formatPercent($0 / 100, decimals: 1, showPlus: false) } ?? "—")
                     .textStyle(.body, content: .technical, scaling: .dynamic)
-                if quote.impactWarning != nil {
+                if quote.impactWarning?.isAboveMarket == false {
                     Text(Image(systemName: "exclamationmark.triangle.fill"))
                         .textStyle(.body, content: .technical, scaling: .dynamic)
                         .foregroundStyle(.red)

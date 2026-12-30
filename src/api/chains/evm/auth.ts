@@ -16,10 +16,9 @@ import isMnemonicPrivateKey from '../../../util/isMnemonicPrivateKey';
 import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
 import { fetchStoredAccount } from '../../common/accounts';
-import { getKnownAddressInfo } from '../../common/addresses';
 import { getMnemonic, mnemonicToBip39Seed } from '../../common/mnemonic';
 import { bytesToHex } from '../../common/utils';
-import { isValidAddress } from './address';
+import { resolveAddress } from './address';
 import { EVM_DERIVATION_PATHS } from './constants';
 import { getWalletBalance, getWalletLastTransaction } from './wallet';
 
@@ -151,18 +150,18 @@ export function getSignerFromPrivateKey(network: ApiNetwork, privateKey: string)
   return new Wallet(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`);
 }
 
-export function getWalletFromAddress(
+export async function getWalletFromAddress(
+  chain: EVMChain,
   network: ApiNetwork,
   addressOrDomain: string,
-): { title?: string; wallet: ApiEVMWallet } | { error: ApiAnyDisplayError } {
-  if (!isValidAddress(addressOrDomain)) {
-    return { error: ApiCommonError.InvalidAddress };
-  }
+): Promise<{ title?: string; wallet: ApiEVMWallet } | { error: ApiAnyDisplayError }> {
+  const result = await resolveAddress(network, chain, addressOrDomain);
+  if ('error' in result) return result;
 
   return {
-    title: getKnownAddressInfo(addressOrDomain)?.name,
+    title: result.name,
     wallet: {
-      address: addressOrDomain,
+      address: result.address,
       index: 0,
     },
   };

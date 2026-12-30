@@ -13,6 +13,7 @@ import io.mywallet.app_air.walletbasecontext.utils.toBigInteger
 import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.deeplink.foldTicker
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import io.mywallet.app_air.walletcore.moshi.MApiSwapCexEstimateResponse
@@ -308,9 +309,12 @@ class TokenTradeModel internal constructor(
     val isLoading: Boolean
         get() = cardCurrency == null && status?.button?.status?.isLoading == true
 
+    var symbolWithChain: String? = null
+        private set
+
     val actionTitle: String
         get() {
-            val symbol = token.symbol ?: ""
+            val symbol = symbolWithChain ?: token.symbol.orEmpty()
             val cardCurrency = cardCurrency
             if (cardCurrency == null) {
                 val button = status?.button
@@ -358,6 +362,14 @@ class TokenTradeModel internal constructor(
             } else {
                 null
             }
+        }
+
+    /** Until an amount is typed the percent buttons take the place of Continue, unless the pair cannot be traded. */
+    val showsContinue: Boolean
+        get() = hasAmount || if (cardCurrency == null) {
+            status?.button?.status == SwapViewModel.ButtonStatus.Error
+        } else {
+            isBuying
         }
 
     val canContinue: Boolean
@@ -440,6 +452,11 @@ class TokenTradeModel internal constructor(
     ) {
         val hadState = swapState != null
         val accountChanged = state != null && state.wallet.accountId != swapState?.wallet?.accountId
+        val assets = state?.wallet?.assets
+        if (assets !== swapState?.wallet?.assets) {
+            symbolWithChain = assets?.let(::getSymbolWithChain)
+        }
+
         swapState = state
         this.estimate = estimate
         this.status = status
@@ -447,6 +464,19 @@ class TokenTradeModel internal constructor(
         swapHintMessage = hintMessage
         if (accountChanged) state.let(::selectDefaultCardIfEmpty)
         if (!hadState && state != null && hasAmount) updateSwapAmount()
+    }
+
+    private fun getSymbolWithChain(assets: List<IApiToken>): String? {
+        val chain = token.mBlockchain?.takeIf { it.isSupported } ?: return null
+        val symbol = token.symbol?.takeIf { it.isNotBlank() } ?: return null
+
+        val ticker = foldTicker(symbol)
+        val hasOtherChain = assets.any {
+            it.chain != chain.name && foldTicker(it.symbol.orEmpty()) == ticker &&
+                it.mBlockchain?.isSupported == true
+        }
+
+        return if (hasOtherChain) "$symbol (${chain.displayName})" else null
     }
 
     private fun selectDefaultCardIfEmpty(state: SwapUiInputState) {

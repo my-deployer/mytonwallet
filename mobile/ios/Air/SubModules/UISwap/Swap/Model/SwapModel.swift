@@ -31,6 +31,8 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
 @MainActor final class SwapModel {
 
     private(set) var isValidPair = true
+    /// The backend refused the pair at the opening, and no estimate has answered since
+    private var isOpeningPairUnavailable = false
     private(set) var swapType = SwapType.onChain
     private(set) var slippage = DEFAULT_SLIPPAGE
 
@@ -93,11 +95,19 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     @PerceptionIgnored
     private var lastEstimateRequest: SwapEstimateRequest?
     private var stage = SwapStage.editing
+    @PerceptionIgnored
+    private var isOpeningReported = false
+    @PerceptionIgnored
+    private var hasEstimateAnswered = false
+    @PerceptionIgnored
+    private let estimateStarter: EstimateStarter
     var isSubmitting: Bool { stage == .confirming }
     @PerceptionIgnored
     private var currentTokenPair: (selling: String?, buying: String?)
     @PerceptionIgnored
     @AccountContext var account: MAccount
+
+    typealias EstimateStarter = @MainActor @Sendable (ApiSwapEstimateStartRequest) async throws -> ApiSwapEstimateStartResponse
 
     init(
         delegate: SwapModelDelegate,
@@ -105,9 +115,11 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         defaultSellingAmount: MDouble?,
         defaultBuyingAmount: Double? = nil,
         accountContext: AccountContext,
-        estimateLoader: DraftEngine<SwapEstimateRequest, SwapEstimateUpdate>.Loader? = nil
+        estimateLoader: DraftEngine<SwapEstimateRequest, SwapEstimateUpdate>.Loader? = nil,
+        estimateStarter: @escaping EstimateStarter = { try await Api.startSwapEstimate($0) }
     ) {
         self.delegate = delegate
+        self.estimateStarter = estimateStarter
         self._account = accountContext
         // The SDK takes its defaults from the chains' configs, without the image and price that the wallet's tokens and
         // the swap assets carry; a token in neither stays as given
@@ -197,6 +209,19 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         quoteDiagnostics.input(currentEstimateRequest, source: "initial")
     }
 
+    /// Tells the backend about the opening, once per model however often the screen appears
+    func screenWillAppear() {
+        guard !isOpeningReported else { return }
+        isOpeningReported = true
+        let pair = currentTokenPair
+        let request = ApiSwapEstimateStartRequest(from: pair.selling, to: pair.buying)
+        Task { [weak self, estimateStarter] in
+            guard let answer = try? await estimateStarter(request), answer.isAvailable == false,
+                  let self, !self.hasEstimateAnswered, self.currentTokenPair == pair else { return }
+            self.isOpeningPairUnavailable = true
+        }
+    }
+
     /// Keeps the previous quote visible while edited inputs are estimated.
     var estimateState: SwapEstimateModel {
         SwapEstimateModel(estimate.displayed?.stateUpdate)
@@ -213,6 +238,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         if pair != currentTokenPair {
             currentTokenPair = pair
             isValidPair = true
+            isOpeningPairUnavailable = false
         }
         guard let selling = input.sellingToken, let buying = input.buyingToken else { return }
         swapType = contextModel.updateSwapType(selling: selling, buying: buying, accountChains: account.supportedChains)
@@ -268,7 +294,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         refreshInputMaxAmountContext()
     }
 
-    var displayImpactWarning: Double? {
+    var displayImpactWarning: SwapRateWarning? {
         priceImpactWarning(state: estimateState)
     }
 
@@ -336,7 +362,8 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         }
     }
 
-    private func confirmationAmounts(estimate: ApiSwapDexEstimateResponse?) -> SwapConfirmationAmounts? {
+    /// The amounts of the quote the swap is made with. The fields may differ from it: an edit can keep the request.
+    private func confirmationAmounts(state: SwapEstimateModel) -> SwapConfirmationAmounts? {
         guard
             let sellingToken = input.sellingToken,
             let buyingToken = input.buyingToken,
@@ -345,9 +372,11 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         else {
             return nil
         }
+        let quotedSelling = state.dexEstimate?.fromAmount ?? state.cexEstimate?.fromAmount
+        let quotedBuying = state.dexEstimate?.toAmount ?? state.cexEstimate?.toAmount
         return SwapConfirmationAmounts(
-            selling: TokenAmount(estimate?.fromAmount.bigintAmount(decimals: sellingToken.decimals) ?? sellingAmount, sellingToken),
-            buying: TokenAmount(estimate?.toAmount.bigintAmount(decimals: buyingToken.decimals) ?? buyingAmount, buyingToken)
+            selling: TokenAmount(quotedSelling?.bigintAmount(decimals: sellingToken.decimals) ?? sellingAmount, sellingToken),
+            buying: TokenAmount(quotedBuying?.bigintAmount(decimals: buyingToken.decimals) ?? buyingAmount, buyingToken)
         )
     }
 
@@ -359,10 +388,10 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
               let route = flow(for: presented).route(context: context, state: state) else {
             return nil
         }
-        guard route.allowsPriceImpactWarning, let impact = priceImpactWarning(state: state) else {
+        guard route.allowsPriceImpactWarning, let warning = priceImpactWarning(state: state) else {
             return route
         }
-        return .priceImpactWarning(impact: impact, next: route)
+        return .priceImpactWarning(warning, next: route)
     }
 
     func makeConfirmationSnapshot(payoutAddress: String? = nil) -> SwapConfirmationSnapshot? {
@@ -505,7 +534,7 @@ private extension SwapModel {
     }
 
     /// A route of hops warns of its own impact, which counts every hop, whichever venue its first hop goes through
-    func priceImpactWarning(state: SwapEstimateModel) -> Double? {
+    func priceImpactWarning(state: SwapEstimateModel) -> SwapRateWarning? {
         guard let routeQuote = state.routeQuote else {
             return flow(for: quotedSwapType(for: state)).priceImpactWarning(state: state)
         }
@@ -518,6 +547,8 @@ private extension SwapModel {
     }
 
     func applyEstimate(_ update: SwapEstimateUpdate) {
+        hasEstimateAnswered = true
+        isOpeningPairUnavailable = false
         recordEstimateOutcome(isPriced: update.isPriced)
         if update.hasQuote {
             isValidPair = true
@@ -539,10 +570,13 @@ private extension SwapModel {
     func currentPresentationContext(for state: SwapEstimateModel) -> SwapPresentationContext? {
         guard let sellingToken = input.sellingToken, let buyingToken = input.buyingToken else { return nil }
         let presented = quotedSwapType(for: state)
-        let confirmation = confirmationAmounts(estimate: state.dexEstimate)
+        let confirmation = confirmationAmounts(state: state)
+        // A route also sends its later hops, so the wallet of each hop's chain counts
+        let sendingChains = [sellingToken.chain] + (state.routeQuote?.hops.compactMap { getChainByTokenId($0.from) } ?? [])
         return SwapPresentationContext(
             swapType: presented,
-            isValidPair: isValidPair,
+            isFromMultisigWallet: sendingChains.contains { account.getChainInfo(chain: $0)?.isMultisig == true },
+            isValidPair: isValidPair && !isOpeningPairUnavailable,
             hasEnteredAmount: input.sellingAmount != nil || input.buyingAmount != nil,
             isEstimating: estimate.isLoading,
             validationInput: SwapValidationInput(

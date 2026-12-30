@@ -17,7 +17,10 @@ import { giveWay } from '../glass/slices';
 import { createSnowbank } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createTurnPose } from '../glass/turntable';
-import { createFirTree, TREE_PITCH, TRUNK_LENGTH } from './firTree';
+import { inWorkshop } from '../glass/workshop';
+import {
+  createFirTree, makeFirTreeParts, TREE_PITCH, TRUNK_LENGTH,
+} from './firTree';
 import { createBow } from './present';
 
 interface StakingOptions {
@@ -84,20 +87,25 @@ const BOX_SIZE: Vec3 = [1, 0.86, 1];
 const RIBBON_SIZE: Vec3 = [0.19, 0.89, 1.03];
 const BOW_SIZE = 0.92;
 
+const makeParts = inWorkshop('staking', async () => ({
+  tree: await makeFirTreeParts(),
+  bank: await createSnowbank(BANK),
+  star: createStar(),
+  stackCoin: createRimmedCoin(),
+  box: createSlab(BOX_SIZE, 0.12, 0.12),
+  ribbon: createSlab(RIBBON_SIZE, 0.05, 0.05),
+  bow: createBow(),
+}));
+
 /** The year's rewards under a Christmas tree, which stands in the snow among coins and gifts and is hung with them */
 export async function createStakingArtwork(typesetter: GlassTypesetter, {
   title, amount, format, unit, logo,
 }: StakingOptions): Promise<GlassArtwork> {
   const rim = logo && getEdgeTint(logo);
-  const tree = await createFirTree(typesetter, rim && { picture: logo, rim });
-  const bank = await createSnowbank(BANK);
-  await giveWay();
-  const star = createStar();
-  await giveWay();
-  const stackCoin = createRimmedCoin();
-  const box = createSlab(BOX_SIZE, 0.12, 0.12);
-  const ribbon = createSlab(RIBBON_SIZE, 0.05, 0.05);
-  const bow = createBow();
+  const {
+    tree: treeParts, bank, star, stackCoin, box, ribbon, bow,
+  } = await makeParts();
+  const tree = createFirTree(treeParts, typesetter, rim && { picture: logo, rim });
   await giveWay();
   const number = new GlassCounter(typesetter, {
     title, value: amount, isAmount: true, unit, format,

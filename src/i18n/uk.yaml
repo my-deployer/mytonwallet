@@ -426,9 +426,11 @@ Minimum Received: Мінімально отримаєте
 Slippage: Прослизання
 $swap_from_to: Обміняти %from% %icon% %to%
 The exchange rate is below market value!: Курс обміну на %value% нижче за ринкову вартість!
+The exchange rate is above market value!: Курс обміну на %value% вище за ринкову вартість!
 Invalid Pair: Обмін недоступний
 Unsupported Pair: Непідтримувана пара
 We do not recommend to perform an exchange, try to specify a lower amount.: Не рекомендуємо виконувати обмін, спробуйте вказати меншу суму.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: Ціна одного з токенів може бути хибною. Переконайтеся, що обидва токени справжні.
 $swap_minimum_received_tooltip1: Це найменша кількість нових токенів, яку ви отримаєте від цього обміну, враховуючи поточні умови ринку, допустиме прослизання і потенційний вплив на ціну.
 $swap_minimum_received_tooltip2: Це очікуване мінімальне значення, але, якщо умови сильно зміняться під час обробки вашого обміну, підсумкова сума може бути меншою.
 $swap_price_impact_tooltip1: Це показує, наскільки ваша угода може змінити ціну токена.
@@ -2981,6 +2983,7 @@ Open Saved Wallets: Відкрити збережені гаманці
 $agent_snow_start: "Нехай іде сніг"
 $agent_snow_stop: "Зупини сніг"
 $swap_safety_check_failed: "Обмін заблоковано з міркувань безпеки. Кошти не надіслано."
+$domain_other_chain_address_warning: "%domain% не має адреси в мережі %chain%, тому використовується адреса з мережі %address_chain%. Переконайтеся, що отримувач має до неї доступ у цій мережі."
 $year_recap_banner_title: "Підсумки вашого %year% року"
 $year_recap_banner_text: "Обміни, перекази, стейкінг і не тільки."
 $year_recap_banner_button: "Переглянути"
@@ -3044,3 +3047,6 @@ $wallet_selection_unavailable: "Не вдалося визначити, який
 "$perps_risk_disclosure_consent": "Продовжуючи, ви приймаєте ці ризики, погоджуєтеся з нашими %terms% і підтверджуєте, що не є особою США та не перебуваєте у США чи іншому регіоні з обмеженнями."
 "$perps_risk_disclosure_terms": "умовами\u00A0використання"
 Agree and Continue: Погодитися та продовжити
+Step %number%: Крок %number%
+Starts after step %number%: Почнеться після кроку %number%
+$swap_route_step_note: "Точні суми, комісія та посилання на транзакції з'являться, коли крок почнеться."

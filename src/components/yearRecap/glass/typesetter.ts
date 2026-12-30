@@ -1,3 +1,5 @@
+import { createReadableCanvas } from './canvas';
+
 interface GlassFont {
   family: string;
   weight: number;
@@ -133,10 +135,8 @@ export class GlassTypesetter {
   setMark(image: CanvasImageSource & { width: number; height: number }, size: number): GlassText {
     const margin = Math.round(NUMBER_EM * MARGIN);
     const width = NUMBER_EM * image.width / image.height;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(width) + 2 * margin;
-    canvas.height = NUMBER_EM + 2 * margin;
-    canvas.getContext('2d')!.drawImage(image, margin, margin, width, NUMBER_EM);
+    const { canvas, context } = createReadableCanvas(Math.ceil(width) + 2 * margin, NUMBER_EM + 2 * margin);
+    context.drawImage(image, margin, margin, width, NUMBER_EM);
     const scale = size / NUMBER_EM;
     const rect: GlassGlyph['rect'] = [
       -canvas.width * scale / 2, -canvas.height * scale / 2, canvas.width * scale, canvas.height * scale,
@@ -226,10 +226,7 @@ export class GlassTypesetter {
     const height = Math.ceil(actualBoundingBoxDescent + margin) - top;
     let glyph: GlassGlyph | undefined;
     if (actualBoundingBoxRight + actualBoundingBoxLeft > 0) {
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext('2d')!;
+      const { canvas, context } = createReadableCanvas(width, height);
       this.setFont(context, font, em);
       context.fillStyle = 'white';
       context.fillText(text, -left, -top);

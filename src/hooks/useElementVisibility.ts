@@ -25,7 +25,7 @@ export default function useElementVisibility(options: OwnProps) {
     if (isDisabled || !element) return undefined;
 
     const observer = new IntersectionObserver((entries) => {
-      const entry = entries[0];
+      const entry = entries[entries.length - 1];
 
       setIsVisible(entry.isIntersecting);
       cb?.(entry);

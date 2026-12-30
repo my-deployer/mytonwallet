@@ -128,6 +128,27 @@ export function formatDateRange(langCode: LangCode, startTs: number, endTs: numb
   return `${formatShortDay(langCode, startTs)} – ${formatShortDay(langCode, endTs)}`;
 }
 
+/**
+ * When a group of activities was made: the day and the time when they share a minute, as in "Dec 24, 07:09", the day when
+ * they share it, or the first and the last day, as in "Dec 22 – Dec 24"
+ */
+export function formatActivityPeriod(langCode: LangCode, startTs: number, endTs: number) {
+  const start = new Date(startTs);
+  const end = new Date(endTs);
+  const endMinute = getMinuteStart(end).getTime();
+
+  if (getMinuteStart(start).getTime() === endMinute) {
+    const isCurrentYear = end.getFullYear() === new Date().getFullYear();
+    return formatDayToStringWithCache(langCode, endMinute, isCurrentYear, 'short', false, true);
+  }
+
+  const endDay = formatShortDay(langCode, end);
+  if (getDayStartAt(start) === getDayStartAt(end)) return endDay;
+
+  const isSameYear = start.getFullYear() === end.getFullYear();
+  return `${formatShortDay(langCode, start, false, isSameYear)} – ${endDay}`;
+}
+
 /** The day and the time of an activity row, as in "Aug 11 · 14:20" or "Today · 14:20" */
 export function formatDayAndTime(lang: LangFn, time: number) {
   const day = isToday(time) ? lang('Today') : formatShortDay(lang.code!, time);

@@ -72,10 +72,20 @@ data class MApiCheckTransactionDraftResult(
     val isMemoRequired: Boolean?,
     val error: MApiAnyDisplayError?,
     val diesel: MTransferDiesel?,
-    val explainedFee: MExplainedTransferFee?
+    val explainedFee: MExplainedTransferFee?,
+    /** The part of [fullNativeFee] that the chain does not charge and only requires to stay in the wallet */
+    val nativeReserve: BigInteger? = null,
+    /**
+     * Set when the domain has no address in the chain of the transfer: the chain whose address [resolvedAddress] is.
+     * The recipient may have no access to that address in the chain of the transfer, so the UI warns about it.
+     */
+    val domainAddressChain: String? = null
 ) {
     val fullNativeFee: BigInteger?
         get() = explainedFee?.fullFee?.nativeSum ?: fee
+
+    val chargedNativeFee: BigInteger?
+        get() = fullNativeFee?.minus(nativeReserve ?: BigInteger.ZERO)
 
     val realNativeFee: BigInteger?
         get() = explainedFee?.realFee?.nativeSum ?: realFee ?: fullNativeFee

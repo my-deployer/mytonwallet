@@ -15,11 +15,11 @@ import {
 } from '../glass/mesh';
 import { getCountProgress } from '../glass/numbers';
 import { createPose } from '../glass/pose';
-import { giveWay } from '../glass/slices';
 import { createSnowbank } from '../glass/snowbank';
 import { createEvenTint, SURFACES, TINTS } from '../glass/surfaces';
 import { createTurnPose } from '../glass/turntable';
 import { LABEL_OPACITY, NUMBER_SIZE } from '../glass/typesetter';
+import { inWorkshop } from '../glass/workshop';
 
 interface TransfersOptions {
   sent: number;
@@ -119,16 +119,20 @@ const GROWTH_START = 0.3;
 const GROWTH_PACE = 0.5;
 const FLAME_START = 0.35;
 
+const makeParts = inWorkshop('transfers', async () => ({
+  bank: await createSnowbank(BANK),
+  wax: await createWax(),
+  dish: createRevolution(smoothCurve(DISH_OUTLINE, 6)),
+  wick: createTube(smoothCurve(WICK_LINE, 6), WICK_RADIUS, 16),
+}));
+
 /** Two burning wax candles, as tall as the numbers of transfers sent and received */
 export async function createTransfersArtwork(typesetter: GlassTypesetter, {
   sent, received, sentTitle, receivedTitle, format,
 }: TransfersOptions): Promise<GlassArtwork> {
-  const bank = await createSnowbank(BANK);
-  const wax = await createWax();
-  await giveWay();
-  const dish = createRevolution(smoothCurve(DISH_OUTLINE, 6));
-  const wick = createTube(smoothCurve(WICK_LINE, 6), WICK_RADIUS, 16);
-  await giveWay();
+  const {
+    bank, wax, dish, wick,
+  } = await makeParts();
   const candles: Candle[] = [
     {
       x: -CANDLE_DISTANCE,

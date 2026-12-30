@@ -10,6 +10,7 @@ import {
   formatNumber,
   formatPercent,
   formatSignedPercent,
+  splitCurrencySymbol,
 } from './formatNumber';
 
 describe('formatNumber', () => {
@@ -266,6 +267,16 @@ describe('formatCurrency with the asset amount fraction digits', () => {
     ['1234.56789', 4, `1${WHOLE_PART_DELIMITER}234.5678 TKN`],
   ] as const)('cuts %s with precision %i down to %s', (amount, precision, expected) => {
     expect(formatCurrency(amount, 'TKN', getAssetAmountFractionDigits({ precision }, amount))).toBe(expected);
+  });
+});
+
+describe('splitCurrencySymbol', () => {
+  test.each([
+    ['-78', '$', { prefix: '-$', wholePart: '78' }],
+    ['78', '$', { prefix: '$', wholePart: '78' }],
+    ['-78', '₽', { wholePart: '-78', suffix: '₽' }],
+  ] as const)('puts the symbol of %s %s where formatCurrency does', (wholePart, symbol, expected) => {
+    expect(splitCurrencySymbol(wholePart, symbol)).toEqual(expected);
   });
 });
 

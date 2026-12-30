@@ -67,4 +67,4 @@ private fun <T : IApiToken> pickPreferredToken(tokens: List<T>, wallet: LinkWall
 private fun normalizeTicker(value: String): String =
     if (isGramTicker(value)) GRAM_TICKERS.first() else foldTicker(value)
 
-private fun foldTicker(value: String): String = value.replace('₮', 'T').trim().lowercase()
+fun foldTicker(value: String): String = value.replace('₮', 'T').trim().lowercase()

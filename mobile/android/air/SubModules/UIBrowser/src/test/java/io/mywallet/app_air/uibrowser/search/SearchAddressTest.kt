@@ -137,6 +137,19 @@ class SearchAddressTest {
     }
 
     @Test
+    fun `an ENS domain is looked up on Ethereum alone, and an EVM address on every EVM chain`() {
+        val chains = listOf(MBlockchain.ton, MBlockchain.ethereum, MBlockchain.base)
+        fun parse(text: String) = SearchAddress.parse(text, MBlockchainNetwork.MAINNET, chains)
+
+        assertEquals("vitalik.eth", parse("Vitalik.ETH")?.text)
+        assertEquals(listOf(MBlockchain.ethereum), parse("Vitalik.ETH")?.chains)
+        assertEquals(
+            listOf(MBlockchain.ethereum, MBlockchain.base),
+            parse("0x52908400098527886E0F7030069857D2E4169EE7")?.chains
+        )
+    }
+
+    @Test
     fun `addresses that differ by case stay apart where the case matters`() {
         val address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
         assertNotEquals(

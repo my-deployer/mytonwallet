@@ -27,11 +27,8 @@ import WalletContext
         state.dexEstimate?.networkFee
     }
 
-    func priceImpactWarning(state: SwapEstimateModel) -> Double? {
-        guard let impact = state.dexEstimate?.impact, impact > MAX_PRICE_IMPACT_VALUE else {
-            return nil
-        }
-        return impact
+    func priceImpactWarning(state: SwapEstimateModel) -> SwapRateWarning? {
+        state.dexEstimate?.rateWarning
     }
 
     func supports(swapType: SwapType) -> Bool {

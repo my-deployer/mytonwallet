@@ -28,7 +28,7 @@ import { parseAccountId } from '../../../util/account';
 import { assert as originalAssert, AssertionError } from '../../../util/assert';
 import { fromDecimal } from '../../../util/decimals';
 import { omitUndefined } from '../../../util/iteratees';
-import { isSlippageValid } from '../../../util/swap/slippage';
+import { isBuildSlippageValid } from '../../../util/swap/slippage';
 import { parseTokenId } from '../../../util/tokenId';
 import { getMaxMessagesInTransaction, isTokenTransferPayload } from '../../../util/ton/transfer';
 import { parseKnownTokenTransferPayloadSlice } from './util/metadata';
@@ -110,7 +110,7 @@ function validateDedustUranusMemepadBuyTransfer(
     'Uranus memepad buy destination is not the selected token');
   assert(!!request.toMinAmount, 'Uranus memepad buy minimum amount out is missing');
   assert(!!request.toAmount, 'Uranus memepad buy quoted amount out is missing');
-  assert(isSlippageValid(request.slippage), 'Uranus memepad buy slippage is invalid');
+  assert(isBuildSlippageValid(request.slippage), 'Uranus memepad buy slippage is invalid');
 
   let slice: Slice;
   let opcode: number;
@@ -188,7 +188,7 @@ function validateDedustUranusMemepadSellTransfer(
     'Uranus sell gas amount is invalid');
   assert(transfer.amount + (feeTransfer?.amount ?? 0n) <= DEDUST_URANUS_MEMEPAD_SELL_MAX_GAS,
     'Uranus sell total gas amount is invalid');
-  assert(!!request.toAmount && !!request.toMinAmount && isSlippageValid(request.slippage),
+  assert(!!request.toAmount && !!request.toMinAmount && isBuildSlippageValid(request.slippage),
     'Uranus sell quote or slippage is invalid');
   let amount: bigint;
   let minimalAmountOut: bigint;

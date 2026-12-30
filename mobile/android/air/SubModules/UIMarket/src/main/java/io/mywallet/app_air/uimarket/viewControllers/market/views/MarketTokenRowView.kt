@@ -48,6 +48,8 @@ class MarketTokenRowView(context: Context, private val onTap: (MarketToken) -> U
         ellipsize = TextUtils.TruncateAt.END
     }
     private var marketToken: MarketToken? = null
+    val tokenId: String?
+        get() = marketToken?.id
 
     init {
         id = UIComponentsR.id.market_row

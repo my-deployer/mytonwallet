@@ -14,10 +14,12 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_UNKNOWN
 import io.mywallet.app_air.walletcore.moshi.PERPS_PARTIAL_FILL_ERROR
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_INCREASE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
 import io.mywallet.app_air.walletcore.moshi.PERPS_WITHDRAWAL_REJECTED_ERROR
+import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
 
 private const val STEP_RUNNING = "running"
 private const val STEP_DONE = "done"
@@ -249,6 +251,15 @@ internal class FuturesOperationStatus(
         ): String {
             if (operation.kind == PERPS_QUOTE_WITHDRAW) {
                 return LocaleController.getString("Futures Withdrawal")
+            }
+            if (isPerpsMarginChange(operation.kind)) {
+                val isDone = operation.state == PERPS_OPERATION_COMPLETED && !isUnderWay
+                val key = if (operation.kind == PERPS_QUOTE_MARGIN_REMOVAL) {
+                    if (isDone) "Margin Removed" else "Remove Margin"
+                } else {
+                    if (isDone) "Margin Added" else "Add Margin"
+                }
+                return LocaleController.getString(key) + " · " + symbol
             }
             val isWithdrawalStopped = (operation.state == PERPS_OPERATION_COMPLETED && isStopped) ||
                 (operation.state == PERPS_OPERATION_FAILED && operation.isExitFilled)

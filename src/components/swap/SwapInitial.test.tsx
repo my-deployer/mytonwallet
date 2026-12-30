@@ -10,6 +10,7 @@ import { SwapInputSource, SwapState, SwapType } from '../../global/types';
 import { ETH, TRC20_USDT_MAINNET } from '../../config';
 import { fromDecimal } from '../../util/decimals';
 
+import SwapSubmitButton from './components/SwapSubmitButton';
 import SwapInitial from './SwapInitial';
 import SwapProviderTermsDialog from './SwapProviderTermsDialog';
 
@@ -33,7 +34,7 @@ jest.mock('../../hooks/useLang', () => ({
   default: () => Object.assign((key: string) => key, { code: 'en', isRtl: false }),
 }));
 jest.mock('./hooks/useSwapEstimatePolling', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('./components/SwapSubmitButton', () => ({ __esModule: true, default: () => undefined }));
+jest.mock('./components/SwapSubmitButton', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./SwapProviderTermsDialog', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./SwapSettingsModal', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../common/FeeDetailsModal', () => ({ __esModule: true, default: () => undefined }));
@@ -116,6 +117,23 @@ describe('SwapInitial', () => {
     expect(root.textContent).toContain('$swap_one_to_one');
   });
 
+  it('calls the pair unsupported before an amount is typed, and only while that pair is selected', async () => {
+    const pairCheck = { tokenInId: ETH.tokenId, tokenOutId: TRC20_USDT_MAINNET.tokenId };
+    const empty = { amountIn: undefined, amountOut: undefined };
+    const getErrorText = () => jest.mocked(SwapSubmitButton).mock.calls.at(-1)![0].errorText;
+
+    await renderSwap(true, { ...empty, pairCheck });
+    expect(getErrorText()).toBeUndefined();
+
+    await renderSwap(true, { ...empty, pairCheck: { ...pairCheck, isUnavailable: true } });
+    expect(getErrorText()).toBe('Unsupported Pair');
+
+    await renderSwap(true, {
+      ...empty, pairCheck: { ...pairCheck, tokenOutId: 'ton:native', isUnavailable: true },
+    });
+    expect(getErrorText()).toBeUndefined();
+  });
+
   it('asks for the provider terms before the swap goes on', async () => {
     await renderSwap(false);
 
@@ -172,10 +190,23 @@ describe('SwapInitial', () => {
     expect(root.textContent).toContain('The exchange rate is below market value!');
   });
 
+  it('does not go on when the swap sends from a multisig wallet', async () => {
+    await renderSwap(true, {}, {
+      swapType: SwapType.CrosschainFromWallet, cexProviderName: 'Changelly', isFromMultisigWallet: true,
+    });
+
+    await submit();
+
+    expect(getSubmitButtonProps().errorText).toBe('Multisig Sending Disabled');
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+  });
+
   async function renderSwap(
     areProviderTermsAccepted: boolean,
     swapOverrides: Partial<GlobalState['currentSwap']> = {},
-    { swapType, cexProviderName }: { swapType: SwapType; cexProviderName?: string } = {
+    { swapType, cexProviderName, isFromMultisigWallet = false }: {
+      swapType: SwapType; cexProviderName?: string; isFromMultisigWallet?: boolean;
+    } = {
       swapType: SwapType.CrosschainFromWallet,
       cexProviderName: 'Changelly',
     },
@@ -204,6 +235,7 @@ describe('SwapInitial', () => {
         swapType={swapType}
         areProviderTermsAccepted={areProviderTermsAccepted}
         cexProviderName={cexProviderName}
+        isFromMultisigWallet={isFromMultisigWallet}
       />,
       root,
     );
@@ -213,6 +245,10 @@ describe('SwapInitial', () => {
   async function submit() {
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await jest.advanceTimersByTimeAsync(100);
+  }
+
+  function getSubmitButtonProps() {
+    return jest.mocked(SwapSubmitButton).mock.calls.at(-1)![0];
   }
 
   function getDialogProps() {

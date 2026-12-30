@@ -51,6 +51,7 @@ import { LEDGER_WALLET_VERSIONS } from './constants';
 import { fetchDomains } from './domains';
 import { createTonNftSync, getNftUpdates, streamAllAccountNfts } from './nfts';
 import { RichActivityStream } from './richActivityStream';
+import { setupSentActivityWatch } from './sentActivityWatch';
 import * as staking from './staking';
 import { importUnknownTokens } from './tokens';
 import { ActivityStream } from './toncenter';
@@ -109,7 +110,7 @@ export function setupActivePolling(
     onUpdate,
     onUpdatingStatusChange.bind(undefined, 'balance'),
   );
-  const stopActivityPolling = setupActivityPolling(
+  const activityPolling = setupActivityPolling(
     accountId,
     account.byChain.ton.address,
     newestActivityTimestamps,
@@ -128,6 +129,7 @@ export function setupActivePolling(
     ? setupStakingPolling(accountId, onUpdate, balancePolling)
     : () => {};
   const stopVestingPolling = setupVestingPolling(accountId, onUpdate);
+  const stopSentActivityWatch = setupSentActivityWatch(accountId, handleSentUnconfirmed);
 
   async function handleWalletUpdate() {
     // The TON balance updates in `getWalletInfo` several seconds after an activity arrive from the Toncenter socket.
@@ -142,9 +144,18 @@ export function setupActivePolling(
     walletInitializationPolling.poll();
   }
 
+  // A confirmation the socket has not told of shows that it is silent about the balance too. At a live socket a read
+  // could bring an older balance than the socket has told.
+  async function handleSentUnconfirmed(msgHashes: string[]) {
+    if (!await activityPolling.reportMissed(msgHashes)) return;
+    await pause(POLL_DELAY_AFTER_SOCKET);
+    balancePolling.poll();
+  }
+
   return () => {
     balancePolling.stop();
-    stopActivityPolling();
+    stopSentActivityWatch();
+    activityPolling.stop();
     domainPolling.stop();
     nftPolling.stop();
     stopWalletVersionPolling();
@@ -207,6 +218,9 @@ function setupTransportEvents(
   }
 
   const stopFns = [
+    setupSentActivityWatch(accountId, () => {
+      sdk.refreshWallet({ accountId, chain: 'ton' }).catch((err) => logDebugError('setupSentActivityWatch', err));
+    }),
     // Read inline, not through a parameter, so that a build without the extra features can leave `./staking` out
     process.env.NO_EXTRA_FEATURES !== '1' && ton.onEvent(accountId, 'staking', ({
       states, totalProfit, shouldUseNominators,
@@ -395,6 +409,9 @@ function setupBalancePolling(
     getBalances() {
       return balanceStream.getBalances();
     },
+    poll() {
+      balanceStream.markWalletActiveAndForcePoll();
+    },
   };
 }
 
@@ -473,10 +490,15 @@ function setupActivityPolling(
     richActivityStream.onLoadingChange(onUpdatingStatusChange);
   })();
 
-  return () => {
-    isStopped = true;
-    richActivityStream?.destroy();
-    rawActivityStream?.destroy();
+  return {
+    async reportMissed(msgHashes: string[]) {
+      return Boolean(await rawActivityStream?.reportMissed(msgHashes));
+    },
+    stop() {
+      isStopped = true;
+      richActivityStream?.destroy();
+      rawActivityStream?.destroy();
+    },
   };
 }
 

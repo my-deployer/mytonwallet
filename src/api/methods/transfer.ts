@@ -12,11 +12,12 @@ import type {
   ApiTransferPayload,
   OnApiUpdate,
 } from '../types';
-import { ApiTransactionError } from '../types';
+import { ApiCommonError, ApiTransactionError } from '../types';
 
 import { MINT_CARD_ADDRESS, MINT_CARD_COMMENT } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { getTokenInfo } from '../../util/chain';
+import { CircuitOpenError } from '../../util/circuitBreaker';
 import { SECOND } from '../../util/dateFormat';
 import { logDebugError } from '../../util/logs';
 import { buildMintCardPayment } from '../../util/mintCardPayment';
@@ -25,6 +26,7 @@ import { buildTokenId } from '../../util/tokenId';
 import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAccount, fetchStoredAddress } from '../common/accounts';
+import { sentActivities } from '../common/activities/activityEvents';
 import { writePerpsDeposit } from '../common/activities/swapReconciler';
 import { buildLocalTransaction } from '../common/helpers';
 import { getMfaRequest } from '../common/mfa';
@@ -32,6 +34,7 @@ import { capturePendingTransferBalances, registerPendingTransfer } from '../comm
 import { listDepositReceipts } from '../common/providerPayment';
 import { bytesToBase64 } from '../common/utils';
 import { reportSent } from '../common/walletEvents';
+import { isFetchNetworkError } from '../errors';
 import { requireMfaMethods } from './optional';
 import { refreshMintCards } from './polling';
 
@@ -158,8 +161,11 @@ export async function checkTransactionDraft(
       }
       return result;
     })
-    .catch((err) => {
+    .catch((err): ApiCheckTransactionDraftResult => {
       if (draftCache.get(cacheKey) === entry) draftCache.delete(cacheKey);
+      if (err instanceof CircuitOpenError || isFetchNetworkError(err)) {
+        return { error: ApiCommonError.ServerError };
+      }
       throw err;
     });
 
@@ -450,6 +456,7 @@ export function createLocalTransactions(
       activities: localTransactions,
       accountId,
     });
+    sentActivities.runCallbacks(accountId, localTransactions);
   }
 
   return localTransactions;

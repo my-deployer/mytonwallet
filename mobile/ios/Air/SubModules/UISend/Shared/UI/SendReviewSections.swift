@@ -7,6 +7,9 @@ struct SendRecipientReviewSection: View {
     let accountContext: AccountContext
     let addressViewModel: AddressViewModel
     let isScam: Bool
+    let chain: ApiChain
+    /// See `domainAddressChain` of `ApiCheckTransactionDraftResult`
+    let domainAddressChain: ApiChain?
 
     var body: some View {
         InsetSection {
@@ -31,6 +34,17 @@ struct SendRecipientReviewSection: View {
         } header: {
             Text(lang("Recipient Address"))
         } footer: {}
+        if let domainAddressChain {
+            WarningView(
+                text: L10n.domainOtherChainAddressWarning(
+                    domain: addressViewModel.name ?? "",
+                    chain: chain.title,
+                    addressChain: domainAddressChain.title
+                ),
+                kind: .warning
+            )
+            .padding(.horizontal, 16)
+        }
     }
 }
 

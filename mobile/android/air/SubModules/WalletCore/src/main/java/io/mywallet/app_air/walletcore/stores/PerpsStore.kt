@@ -1355,10 +1355,11 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             !positionsReads.isPending(accountId)
     }
 
-    /** A catalogue refresh also emits PerpsAssetsUpdated. Avoid a second account read for it. */
-    fun onAssetsUpdated() {
-        if (hasStreamedPositions()) loadMarket() else loadSnapshot(force = true)
-    }
+    /**
+     * Applies the catalogue the SDK has just read. An account read here would loop without a pause while such reads
+     * fail, as each asks for a new catalogue and a failed one leaves the known one outdated.
+     */
+    fun onAssetsUpdated() = loadMarket()
 
     private fun loadMarket(force: Boolean = false) {
         if (marketRequest != null) return

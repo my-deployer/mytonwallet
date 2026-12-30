@@ -108,6 +108,24 @@ describe('useHistoryBack', () => {
     }
   });
 
+  it.each([
+    ['from the start', true],
+    ['later', false],
+  ])('leaves no record behind a page that was open %s and goes with its screen', async (_, isOpenFromStart) => {
+    TeactDOM.render(undefined, root);
+    await pause(SETTLE_MS);
+    const startPosition = position;
+    TeactDOM.render(<Harness isPageOpen={isOpenFromStart} />, root);
+    await pause(SETTLE_MS);
+    TeactDOM.render(<Harness isPageOpen />, root);
+    await pause(SETTLE_MS);
+    expect(position).toBe(startPosition + 2);
+
+    TeactDOM.render(undefined, root);
+    await pause(SETTLE_MS);
+    expect(position).toBe(startPosition);
+  });
+
   it('closes one record with each Back of the browser', async () => {
     goBack(-1);
     await pause(SETTLE_MS);

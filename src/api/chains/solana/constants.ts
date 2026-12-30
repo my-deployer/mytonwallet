@@ -68,5 +68,5 @@ export const SOLANA_DERIVATION_PATHS = {
   default: `m/44'/501'`,
 };
 
-// TODO: switch to actual data fetching
+// The highest rent of a 165-byte token account. The network lowers it in steps.
 export const ATA_RENT_LAMPORTS = 2039280n;

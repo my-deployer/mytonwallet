@@ -37,10 +37,14 @@ const EARN = buildBanner('restake', { title: 'Earn', onClickAction: 'openEarn' }
 
 describe('HomeBanners', () => {
   const onYearRecapOpen = jest.fn();
+  const onYearRecapHide = jest.fn();
+  const onYearRecapShow = jest.fn(() => onYearRecapHide);
   let root: HTMLDivElement;
 
   beforeEach(() => {
     onYearRecapOpen.mockReset();
+    onYearRecapShow.mockClear();
+    onYearRecapHide.mockClear();
     // Out of the season of the year recap
     jest.setSystemTime(new Date(2026, 5, 1));
     root = document.createElement('div');
@@ -101,6 +105,28 @@ describe('HomeBanners', () => {
 
       expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
       expect(getGlobal().currentBrowserOptions).toBeUndefined();
+    });
+
+    it('tells when the stories can be opened, by the banner or by the capsule in its place', async () => {
+      await renderBanners([NEWS]);
+      expect(onYearRecapShow).not.toHaveBeenCalled();
+
+      await renderBanners([NEWS], { yearRecap: YEAR_RECAP, enabledFeatures: CAPSULE_FEATURES });
+      expect(onYearRecapShow).toHaveBeenCalledTimes(1);
+      root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(onYearRecapHide).not.toHaveBeenCalled();
+
+      TeactDOM.render(undefined, root);
+      expect(onYearRecapHide).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells that the stories cannot be opened any more once the banner is closed for good', async () => {
+      await renderBanners([NEWS], { yearRecap: YEAR_RECAP });
+      root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(onYearRecapHide).toHaveBeenCalledTimes(1);
     });
 
     it('gives its place to the next banner once closed, with no capsule unless the backend turns it on', async () => {
@@ -217,13 +243,34 @@ describe('HomeBanners', () => {
       expect(onYearRecapOpen).not.toHaveBeenCalled();
     });
 
-    it('takes no tap while its stories load', async () => {
+    it('takes no tap while its stories open, on the button or on the cross', async () => {
       await renderBanners([], { yearRecap: YEAR_RECAP, isYearRecapOpening: true });
 
       await clickBanner();
+      root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
+      await jest.advanceTimersByTimeAsync(1000);
 
       expect(root.textContent).toContain('Your 2026 in Review');
       expect(onYearRecapOpen).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['banner', []],
+      ['capsule', ['year-recap-banner-2026']],
+    ])('tells at once that the stories of the %s are opening, and shows it once that takes long', async (
+      _, dismissedHomeBannerIds,
+    ) => {
+      const options = { yearRecap: YEAR_RECAP, enabledFeatures: CAPSULE_FEATURES, dismissedHomeBannerIds };
+      await renderBanners([], options);
+      expect(root.querySelector('[aria-busy]')).toBeNull();
+
+      await renderBanners([], { ...options, isYearRecapOpening: true });
+      expect(root.querySelector('[aria-busy]')).not.toBeNull();
+      expect(root.querySelector('button')!.disabled).toBe(false);
+
+      await renderBanners([], { ...options, isYearRecapOpening: true, isYearRecapLongOpening: true });
+      expect(root.querySelector('[aria-busy]')).not.toBeNull();
+      expect(root.querySelector('button')!.disabled).toBe(true);
     });
 
     it('ignores a tap after an account change before re-render', async () => {
@@ -250,13 +297,14 @@ describe('HomeBanners', () => {
   });
 
   async function renderBanners(home: ApiInfoBannerPromotion[], {
-    isNftBuyingDisabled = false, enabledFeatures, yearRecap, isYearRecapOpening = false, dismissedHomeBannerIds,
-    bannerRef = { current: undefined }, capsuleRef = { current: undefined },
+    isNftBuyingDisabled = false, enabledFeatures, yearRecap, isYearRecapOpening = false, isYearRecapLongOpening = false,
+    dismissedHomeBannerIds, bannerRef = { current: undefined }, capsuleRef = { current: undefined },
   }: {
     isNftBuyingDisabled?: boolean;
     enabledFeatures?: string[];
     yearRecap?: ApiYearRecap;
     isYearRecapOpening?: boolean;
+    isYearRecapLongOpening?: boolean;
     dismissedHomeBannerIds?: string[];
     bannerRef?: ElementRef<HTMLDivElement>;
     capsuleRef?: ElementRef<HTMLDivElement>;
@@ -280,6 +328,8 @@ describe('HomeBanners', () => {
         yearRecapBannerRef={bannerRef}
         yearRecapCapsuleRef={capsuleRef}
         isYearRecapOpening={isYearRecapOpening}
+        isYearRecapLongOpening={isYearRecapLongOpening}
+        onYearRecapShow={onYearRecapShow}
         onYearRecapOpen={onYearRecapOpen}
         onHeightChange={jest.fn()}
       />,

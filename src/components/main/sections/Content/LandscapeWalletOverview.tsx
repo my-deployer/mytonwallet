@@ -16,9 +16,10 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountPerps,
   selectCurrentAccountSettings,
-  selectIsPerpsWalletBlockVisible,
+  selectIsPerpsWalletBlockReading,
   selectPerpsMarketAssetsById,
   selectPerpsPositionsTitle,
+  selectShouldLoadPerpsOnce,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import getTestId from '../../../../util/getTestId';
@@ -69,8 +70,8 @@ interface StateProps {
   /** Absent until the first snapshot loads */
   perpsPositions?: ApiPerpsAccountPosition[];
   perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
-  isPerpsBlockVisible: boolean;
-  isPerpsSnapshotLoadFailed?: true;
+  isPerpsBlockReading: boolean;
+  shouldLoadPerpsOnce: boolean;
   addonPositionCount: number;
   positionsTitleKey: string;
   addonCellCaption: string;
@@ -89,8 +90,8 @@ function LandscapeWalletOverview({
   isCollectibleCellVisible,
   perpsPositions,
   perpsAssetsById,
-  isPerpsBlockVisible,
-  isPerpsSnapshotLoadFailed,
+  isPerpsBlockReading,
+  shouldLoadPerpsOnce,
   addonPositionCount,
   positionsTitleKey,
   addonCellCaption,
@@ -105,8 +106,7 @@ function LandscapeWalletOverview({
   const rowContainerRef = useRef<HTMLDivElement>();
   const perpsPositionsCount = useCataloguePositions(perpsPositions, perpsAssetsById)?.length;
 
-  // A failed load keeps polling, so a position opened on another device still shows up
-  usePerpsSnapshotPolling(isPerpsBlockVisible, !perpsPositionsCount && !isPerpsSnapshotLoadFailed);
+  usePerpsSnapshotPolling(isPerpsBlockReading, shouldLoadPerpsOnce);
 
   const {
     items: nftCollectionItems,
@@ -345,8 +345,8 @@ export default memo(
         isCollectibleCellVisible: !accountSettings?.areCollectiblesHidden,
         perpsPositions: selectCanReadPerps(global) ? selectCurrentAccountPerps(global)?.snapshot?.positions : undefined,
         perpsAssetsById: selectPerpsMarketAssetsById(global),
-        isPerpsBlockVisible: selectIsPerpsWalletBlockVisible(global),
-        isPerpsSnapshotLoadFailed: selectCurrentAccountPerps(global)?.isSnapshotLoadFailed,
+        isPerpsBlockReading: selectIsPerpsWalletBlockReading(global),
+        shouldLoadPerpsOnce: selectShouldLoadPerpsOnce(global),
         positionsTitleKey: selectPerpsPositionsTitle(global),
         addonCellCaption: addonCell ? addonCell.selectCaption(global) : '',
         addonPositionCount: accountId ? addonCell?.selectCount(global, accountId) ?? 0 : 0,

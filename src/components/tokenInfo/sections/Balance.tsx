@@ -11,6 +11,7 @@ import buildClassName from '../../../util/buildClassName';
 import { calcBigChangeValue } from '../../../util/calcChangeValue';
 import { toBig, toDecimal } from '../../../util/decimals';
 import { formatCurrency, formatPercent, getShortCurrencySymbol } from '../../../util/formatNumber';
+import { round } from '../../../util/round';
 
 import useFontScale from '../../../hooks/useFontScale';
 import useFullAmountToggle from '../../../hooks/useFullAmountToggle';
@@ -40,6 +41,10 @@ const AMOUNT_CELL_SIZE = 13;
 const VALUE_COLS = 14;
 const VALUE_ROWS = 2;
 const VALUE_CELL_SIZE = 10;
+// A smaller change, in either direction, is left out rather than shown as a rise or a drop
+const MIN_SHOWN_CHANGE_PERCENT = 0.1;
+// Rounding the percent first drops the error of dividing the prices, so a change of exactly 0.1% is shown
+const CHANGE_PERCENT_DIGITS = 6;
 
 function Balance({
   token, change, baseCurrency, isSensitiveDataHidden, isMultichainAccount,
@@ -47,7 +52,7 @@ function Balance({
   const amountRef = useRef<HTMLDivElement>();
   const { updateFontScale } = useFontScale(amountRef);
 
-  const { amount, decimals, symbol, price, change24h } = token;
+  const { amount, decimals, symbol, price, change24h, percentChange24h } = token;
   const currencySymbol = getShortCurrencySymbol(baseCurrency);
   // The chart reports a frame or two after mounting, and a skeleton shown until then would blink before a ready change
   const isChangeUnknown = !change;
@@ -62,7 +67,10 @@ function Balance({
   const changeValue = chartChange
     ? amountBig.mul(chartChange.price - chartChange.initialPrice).toNumber()
     : calcBigChangeValue(valueBig, change24h).toNumber();
-  const changePercent = (chartChange ? chartChange.price / chartChange.initialPrice - 1 : change24h) * 100;
+  // Unlike the rounded `change24h`, the backend's percent keeps a change just under the threshold below it
+  const changePercent = chartChange ? (chartChange.price / chartChange.initialPrice - 1) * 100 : percentChange24h;
+  const isChangeShown = Boolean(changeValue)
+    && round(Math.abs(changePercent), CHANGE_PERCENT_DIGITS) >= MIN_SHOWN_CHANGE_PERCENT;
 
   const displayAmount = toDecimal(amount, decimals);
   const { wholePart, fractionPart, handleAmountClick, hideFullAmount } = useFullAmountToggle(
@@ -113,7 +121,7 @@ function Balance({
             {' · '}
             <Skeleton className={styles.changeSkeleton} />
           </span>
-        ) : change.type !== 'empty' && Boolean(changeValue) && (
+        ) : change.type !== 'empty' && isChangeShown && (
           <span className={buildClassName(styles.change, changeValue > 0 ? styles.positive : styles.negative)}>
             {' · '}
             {changeValue > 0 ? '↑' : '↓'}&thinsp;

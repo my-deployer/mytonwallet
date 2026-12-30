@@ -72,7 +72,8 @@ class SendConfirmVC(
     private val name: String? = null,
     private val isScam: Boolean = false,
     private val isSell: Boolean = false,
-    private val shouldRequireFreshAuth: Boolean = false
+    private val shouldRequireFreshAuth: Boolean = false,
+    private val domainAddressWarning: String? = null
 ) : WViewController(context) {
     @Suppress("PropertyName")
     override val TAG = "SendConfirm"
@@ -156,6 +157,12 @@ class SendConfirmVC(
             useCustomEmoji = true
             text = config.request.input.comment
         }
+    }
+
+    private val domainAddressWarningGap = ListGapCell(context)
+
+    private val domainAddressWarningLabel by lazy {
+        WAlertLabel(context, domainAddressWarning, coloredText = true)
     }
 
     private val gap1 = ListGapCell(context)
@@ -252,6 +259,10 @@ class SendConfirmVC(
             orientation = LinearLayout.VERTICAL
             addView(title1)
             addView(addressInputView)
+            if (domainAddressWarning != null) {
+                addView(domainAddressWarningGap)
+                addView(domainAddressWarningLabel)
+            }
             addView(gap1)
             addView(title2)
             addView(

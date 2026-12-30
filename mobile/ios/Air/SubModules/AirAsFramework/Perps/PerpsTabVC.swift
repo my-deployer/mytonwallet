@@ -29,26 +29,34 @@ final class PerpsTabVC: WViewController {
         title = lang("Futures")
         view.backgroundColor = pagingBackgroundColor ?? .air.groupedBackground
         navigationBarBackground = addCustomNavigationBarBackground(color: .air.groupedBackground)
-        observation = observe { [weak self] in
-            guard let self else { return }
-            showAccount(context.account.id)
-        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // The pager preloads hidden tabs. Observe only while this page is appearing or visible.
+        observation = SwiftNavigation.observe { [weak self] in
+            guard let self else { return }
+            showAccount(context.account.id)
+        }
         // Shown on its own, as when the tab is hidden or a link opens it over a flow, the screen needs a way back. In
         // `viewDidLoad` it is not presented yet.
         addCloseNavigationItemIfNeeded()
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        observation = nil
+    }
+
     func showPosition(_ id: String) {
         loadViewIfNeeded()
+        showAccount(context.account.id)
         if let content { coordinator?.showPosition(id, from: content) }
     }
 
     func showAllPositions() {
         loadViewIfNeeded()
+        showAccount(context.account.id)
         coordinator?.showAllPositions()
     }
 
@@ -77,6 +85,9 @@ final class PerpsTabVC: WViewController {
 
     private func showAccount(_ id: String) {
         guard accountId != id else { return }
+        #if DEBUG || HOME_FRAME_PROBE
+        HomeFrameProbe.shared.event("futures.rebuild")
+        #endif
         accountId = id
         if let content {
             content.willMove(toParent: nil)

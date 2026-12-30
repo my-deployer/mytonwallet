@@ -174,16 +174,12 @@ public final class PerpsPositionVC: WViewController {
 
     private static func chartMarker(_ trade: PerpsPositionChartOverlay.Trade, activity: PerpsTradeActivity?,
                                     isAmountHidden: Bool) -> CompactLineChartMarker {
-        let (image, color): (UIImage, UIColor) = switch trade.direction {
-        case .buy: (.airBundle("PerpsLong"), .air.positiveAmount)
-        case .sell: (.airBundle("PerpsShort"), .air.negativeAmount)
-        case .liquidation: (.airBundle("PerpsActivityLiquidated"), .air.negativeAmount)
-        }
+        let color: UIColor = trade.direction == .buy ? .air.positiveAmount : .air.negativeAmount
         let details = activity.map {
             CompactLineChartMarkerDetails(timestamp: trade.timestamp, title: $0.title, amount: $0.amount.text,
                                           amountColor: $0.amount.tone.uiColor, isAmountHidden: isAmountHidden)
         }
-        return CompactLineChartMarker(timestamp: trade.timestamp, value: trade.price, image: image, color: color, details: details)
+        return CompactLineChartMarker(timestamp: trade.timestamp, value: trade.price, color: color, details: details)
     }
 
     private static func chartLevels(_ overlay: PerpsPositionChartOverlay) -> [CompactLineChartLevel] {

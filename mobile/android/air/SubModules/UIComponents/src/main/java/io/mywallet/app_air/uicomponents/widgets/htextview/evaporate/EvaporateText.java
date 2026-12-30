@@ -97,6 +97,9 @@ public class EvaporateText extends HText {
         Runnable animate = () -> {
             pendingAnimate = null;
             if (mHTextView.getLayout() == null) {
+                // A hidden view gets no layout, and shows this text once it is visible again
+                mOldViewWidth = mHTextView.getWidth();
+                EvaporateText.super.animateText(text, false);
                 return;
             }
             oldStartX = mHTextView.getLayout().getLineLeft(0);

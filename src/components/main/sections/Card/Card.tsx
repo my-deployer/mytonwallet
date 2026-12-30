@@ -20,6 +20,7 @@ import type { DropdownItem } from '../../../ui/Dropdown';
 import { IS_EXPLORER, IS_GRAMWALLET } from '../../../../config';
 import {
   selectAccount,
+  selectAccountPerpsEquity,
   selectAccountSettings,
   selectAccountStakingStates,
   selectAccountState,
@@ -31,7 +32,7 @@ import buildClassName from '../../../../util/buildClassName';
 import { calculateFullBalance } from '../../../../util/calculateFullBalance';
 import { getCardTextPalette } from '../../../../util/card/surfaceProfile';
 import {
-  formatCurrency, formatCurrencyExtended, getIsCurrencySymbolAtStart, getShortCurrencySymbol,
+  formatCurrency, formatCurrencyExtended, getShortCurrencySymbol, splitCurrencySymbol,
 } from '../../../../util/formatNumber';
 import getTestId from '../../../../util/getTestId';
 import { getIsViewAccountDisabled } from '../../../../util/isViewAccount';
@@ -90,6 +91,7 @@ interface StateProps {
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   stakingStates?: ApiStakingState[];
+  perpsEquity?: string;
   cardNft?: ApiNft;
   isSensitiveDataHidden?: true;
   isNftBuyingDisabled: boolean;
@@ -157,6 +159,7 @@ function Card({
   baseCurrency,
   currencyRates,
   stakingStates,
+  perpsEquity,
   isSensitiveDataHidden,
   isNftBuyingDisabled,
   isTemporary,
@@ -184,7 +187,6 @@ function Card({
   const isTiltDisabled = is3dCardDisabled || isMotionDisabled;
   const isDustStill = isMotionDisabled || isStill;
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
-  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
   const prevBaseCurrency = usePrevious(baseCurrency);
   // The balance rolls to its value in a new base currency, as every amount of the app does
   const isBaseCurrencyChanged = prevBaseCurrency !== undefined && prevBaseCurrency !== baseCurrency;
@@ -298,12 +300,15 @@ function Card({
   });
 
   const values = useMemo(() => {
-    return tokens ? calculateFullBalance(tokens, stakingStates, currencyRates[baseCurrency]) : undefined;
-  }, [tokens, stakingStates, currencyRates, baseCurrency]);
+    return tokens ? calculateFullBalance(tokens, stakingStates, currencyRates[baseCurrency], perpsEquity) : undefined;
+  }, [tokens, stakingStates, currencyRates, baseCurrency, perpsEquity]);
 
   const {
     primaryValue, primaryWholePart, primaryFractionPart, changeValue, changePercent, changePrefix,
   } = values || {};
+  const { prefix: balancePrefix, wholePart: balanceWholePart, suffix: balanceSuffix } = splitCurrencySymbol(
+    primaryWholePart ?? '', shortBaseSymbol,
+  );
   const hasChangePercent = !!changePrefix && changePercent !== undefined;
   const isChangePositive = !hasCustomCard && changePrefix === 'up';
 
@@ -379,15 +384,15 @@ function Card({
                     !isUpdating && withTextGradient && 'gradientText',
                   )}
                 >
-                  {isSymbolAtStart && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
-                  <AnimatedCounter isDisabled={noAnimationCounter} text={primaryWholePart ?? ''} />
+                  {balancePrefix && <span className={styles.currencySymbol}>{balancePrefix}</span>}
+                  <AnimatedCounter isDisabled={noAnimationCounter} text={balanceWholePart} />
                   {primaryFractionPart && (
                     <span className={styles.primaryFractionPart}>
                       <AnimatedCounter isDisabled={noAnimationCounter} text={`.${primaryFractionPart}`} />
                     </span>
                   )}
-                  {!isSymbolAtStart && (
-                    <span className={styles.primaryFractionPart}>&nbsp;{shortBaseSymbol}</span>
+                  {balanceSuffix && (
+                    <span className={styles.primaryFractionPart}>&nbsp;{balanceSuffix}</span>
                   )}
                 </span>
               </PrivacyDust>
@@ -586,6 +591,7 @@ export default memo(
         baseCurrency,
         currencyRates: global.currencyRates,
         stakingStates,
+        perpsEquity: selectAccountPerpsEquity(global, accountId),
         cardNft,
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
         isNftBuyingDisabled: global.restrictions.isNftBuyingDisabled,

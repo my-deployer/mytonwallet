@@ -125,9 +125,6 @@ final class HomeCardContentView: UIView {
             isCardMinting: ActivityStore.isCardMinting(accountId: accountContext.accountId),
             isNftBuyingDisabled: headerViewModel.isNftBuyingDisabled
         )
-        if mode == .expanded, accountContext.isCurrent, data.showsMintAction {
-            AppActions.preloadUpgradeCard()
-        }
         updateAccessibilityIdentifiers(isEnabled: mode == .expanded && accountContext.isCurrent, isWalletNameShown: data.showsWalletName,
                                        seasonalTheme: data.seasonalTheme)
         renderState = RenderState(

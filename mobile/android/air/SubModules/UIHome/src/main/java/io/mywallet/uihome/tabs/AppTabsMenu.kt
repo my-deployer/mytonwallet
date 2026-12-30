@@ -163,7 +163,7 @@ object AppTabsMenu : AppTabsArranger {
             AppTabsManager.ID_FUTURES -> IconsR.raw.tab_menu_futures
             AppTabsManager.ID_AGENT -> IconsR.raw.tab_menu_agent
             AppTabsManager.ID_EXPLORE -> IconsR.raw.tab_menu_explore
-            else -> null
+            else -> UiAddon.tabFor(tab.intId)?.menuAnimationRes
         }
         return WMenuPopup.Item(
             config = WMenuPopup.Item.Config.Item(

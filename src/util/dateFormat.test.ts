@@ -2,7 +2,8 @@ import type { LangCode } from '../global/types';
 import type { LangFn } from './langProvider';
 
 import {
-  DAY, formatDuration, formatRelativeDays, formatRelativeHumanDateTime, formatTimeOrShortDay, HOUR, MINUTE, SECOND,
+  DAY, formatActivityPeriod, formatDuration, formatRelativeDays, formatRelativeHumanDateTime, formatTimeOrShortDay,
+  HOUR, MINUTE, SECOND,
 } from './dateFormat';
 
 describe('formatDuration', () => {
@@ -124,5 +125,24 @@ describe('formatTimeOrShortDay', () => {
   it('shows the day of an older activity, with the year only for another year', () => {
     expect(formatTimeOrShortDay('en', new Date(2026, 11, 9, 20, 59).getTime())).toBe('Dec 9');
     expect(formatTimeOrShortDay('en', new Date(2025, 11, 9, 21, 18).getTime())).toBe('Dec 9, 2025');
+  });
+});
+
+describe('formatActivityPeriod', () => {
+  beforeEach(() => jest.useFakeTimers({ now: new Date(2026, 11, 27, 9, 0) }));
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ['the time of activities of one minute', new Date(2026, 11, 24, 7, 9, 5), new Date(2026, 11, 24, 7, 9, 50),
+      'Dec 24, 07:09'],
+    ['the day and the time of today', new Date(2026, 11, 27, 7, 9), new Date(2026, 11, 27, 7, 9), 'Dec 27, 07:09'],
+    ['the time and the year in another year', new Date(2025, 8, 4, 7, 9), new Date(2025, 8, 4, 7, 9),
+      'Sep 4, 2025, 07:09'],
+    ['the day of activities of one day', new Date(2026, 11, 24, 7, 9), new Date(2026, 11, 24, 21, 30), 'Dec 24'],
+    ['the first and the last day', new Date(2026, 11, 22, 23, 59), new Date(2026, 11, 24, 0, 1), 'Dec 22 – Dec 24'],
+    ['the year once when it is another year', new Date(2025, 8, 4), new Date(2025, 8, 20), 'Sep 4 – Sep 20, 2025'],
+    ['the year of a start in another year', new Date(2025, 11, 30), new Date(2026, 0, 2), 'Dec 30, 2025 – Jan 2'],
+  ])('shows %s', (_, start, end, expected) => {
+    expect(formatActivityPeriod('en', start.getTime(), end.getTime())).toBe(expected);
   });
 });

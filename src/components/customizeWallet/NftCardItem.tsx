@@ -1,13 +1,12 @@
 import React, {
-  memo, useLayoutEffect, useMemo, useRef,
+  memo, useLayoutEffect, useRef,
 } from '../../lib/teact/teact';
 
-import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
-import type { UserToken } from '../../global/types';
+import type { ApiBaseCurrency, ApiNft } from '../../api/types';
+import type { FullBalance } from '../../util/calculateFullBalance';
 
 import buildClassName from '../../util/buildClassName';
-import { calculateFullBalance } from '../../util/calculateFullBalance';
-import { getIsCurrencySymbolAtStart, getShortCurrencySymbol } from '../../util/formatNumber';
+import { getShortCurrencySymbol, splitCurrencySymbol } from '../../util/formatNumber';
 import { DEFAULT_CARD_ADDRESS } from './constants';
 
 import useCardCustomization from '../../hooks/useCardCustomization';
@@ -23,14 +22,13 @@ import styles from './NftCardItem.module.scss';
 interface OwnProps {
   card?: ApiNft;
   isSelected: boolean;
-  tokens?: UserToken[];
+  balance?: FullBalance;
   baseCurrency?: ApiBaseCurrency;
-  currencyRates?: ApiCurrencyRates;
   onClick: (address: string) => void;
 }
 
 function NftCardItem({
-  card, isSelected, tokens, baseCurrency = 'USD', currencyRates, onClick,
+  card, isSelected, balance, baseCurrency = 'USD', onClick,
 }: OwnProps) {
   const balanceRef = useRef<HTMLDivElement>();
   const { classNames: customCardClassName, withTextGradient } = useCardCustomization(card);
@@ -40,14 +38,9 @@ function NftCardItem({
   const { updateFontScale } = useFontScalePreview(balanceRef, '--font-size-scale-mini');
   const screenWidthDep = isPortrait ? screenWidth : 0;
 
-  const balance = useMemo(() => {
-    if (!tokens || !currencyRates) return undefined;
-    return calculateFullBalance(tokens, undefined, currencyRates[baseCurrency]);
-  }, [tokens, currencyRates, baseCurrency]);
-
   const { primaryValue, primaryWholePart, primaryFractionPart } = balance || {};
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
-  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
+  const { prefix, wholePart, suffix } = splitCurrencySymbol(primaryWholePart ?? '', shortBaseSymbol);
 
   useLayoutEffect(() => {
     if (primaryValue !== undefined) {
@@ -78,15 +71,15 @@ function NftCardItem({
           >
             {primaryWholePart !== undefined ? (
               <>
-                {isSymbolAtStart && (
-                  <span className={styles.balanceSymbol}>{shortBaseSymbol}</span>
+                {prefix && (
+                  <span className={styles.balanceSymbol}>{prefix}</span>
                 )}
-                <span className={styles.balanceWhole}>{primaryWholePart}</span>
+                <span className={styles.balanceWhole}>{wholePart}</span>
                 {primaryFractionPart && (
                   <span className={styles.balanceFraction}>.{primaryFractionPart}</span>
                 )}
-                {!isSymbolAtStart && (
-                  <span className={styles.balanceFraction}>&nbsp;{shortBaseSymbol}</span>
+                {suffix && (
+                  <span className={styles.balanceFraction}>&nbsp;{suffix}</span>
                 )}
               </>
             ) : (

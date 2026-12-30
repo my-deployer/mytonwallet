@@ -158,6 +158,22 @@ $listHorizontalPadding: 1rem;
   }
 }
 
+.loadingDots {
+  position: absolute;
+  inset: 0;
+  background-color: rgb(15, 53, 214);
+
+  // The browser often shows no new frames in this wait, and a fade would stop half-way
+  &:global(.opacity-transition) {
+    transition: none;
+  }
+
+  // The stories do not fly out of the card with them
+  :global([data-story-snapshot]) & {
+    display: none;
+  }
+}
+
 .badge {
   position: absolute;
   z-index: 2;

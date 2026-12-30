@@ -4,6 +4,7 @@ import {
 } from '../../../lib/teact/teact';
 
 import type { StorySourceMorph } from './storyMorph';
+import type { StoryPainter, StoryRehearsal } from './useStoryWindow';
 
 import { IS_TELEGRAM_APP } from '../../../config';
 import captureEscKeyListener from '../../../util/captureEscKeyListener';
@@ -35,8 +36,14 @@ interface Options<T> {
   copyState: T;
   /** The element that opens the stories, which they grow out of and go back into */
   sourceRef?: ElementRef<HTMLElement>;
+  /** The source as the window shows it while it opens. Without it, that is the source as it is by then. */
+  sourceCopy?: HTMLElement;
   /** The source is drawn of parts, which turn into the first page's own, so that page comes in with them */
   sourceMorph?: StorySourceMorph;
+  /** With it, the window first opens only once the device is ready for the flight */
+  painter?: StoryPainter;
+  /** With it and a `painter`, the window of the stories that have not opened yet gets ready for their flight unseen */
+  rehearsal?: StoryRehearsal;
   /** Another page takes over from the current one, which has run its whole time with `isAutoAdvance` */
   onPageChange?: (isAutoAdvance: boolean) => void;
   /** The stories have been opened again while they closed on a later page, and start over from the first one */
@@ -66,7 +73,7 @@ const BUTTON_MARGIN = 12;
  */
 export default function useStoryPlayer<T>({
   isOpen, isMotionDisabled, pageCount, pageDurations, isPaused: isPausedByPage = false, copyState,
-  sourceRef, sourceMorph, onPageChange, onStartOver, onClose,
+  sourceRef, sourceCopy, sourceMorph, painter, rehearsal, onPageChange, onStartOver, onClose,
 }: Options<T>) {
   const lang = useLang();
   const [index, setIndex] = useState(0);
@@ -94,17 +101,21 @@ export default function useStoryPlayer<T>({
   });
 
   const {
-    shouldRender, isShown, canPlay, rootRef, cardRef, backdropRef, handleDrag, handleRelease,
+    shouldRender, isShown, isReady, canPlay, rootRef, cardRef, backdropRef, handleDrag, handleRelease,
   } = useStoryWindow({
     isOpen,
     isMotionDisabled,
     sourceRef,
+    sourceCopy,
     sourceMorph,
+    painter,
+    rehearsal,
     shouldStartOver: index !== 0,
     onStartOver: startOver,
     onDragStart: hold,
     onDragCancel: release,
     onDragClose: onClose,
+    onPreempt: onClose,
   });
 
   const showPage = useLastCallback((nextIndex: number, isAutoAdvance = false) => {
@@ -175,6 +186,12 @@ export default function useStoryPlayer<T>({
   useLayoutEffect(() => {
     if (rootRef.current) rootRef.current.inert = !isOpen;
   }, [isOpen, rootRef, shouldRender]);
+
+  // Neither does the window that waits unseen, while what is around it keeps the taps from the page behind. The focus
+  // trap goes by the attribute, which old browsers do not set with the property.
+  useLayoutEffect(() => {
+    cardRef.current?.toggleAttribute('inert', !isReady);
+  }, [cardRef, isReady, shouldRender]);
 
   useBackgroundMode(markInBackground, markInForeground, !isOpen);
   useHistoryBack({ isActive: isOpen, onBack: onClose });
@@ -261,15 +278,22 @@ export default function useStoryPlayer<T>({
     return enableTelegramMiniAppSwipeToClose;
   }, [isOpen]);
 
-  // A screen reader announces the dialog once it takes the focus
+  const focusedBeforeRef = useRef<Element | null>();
   useEffect(() => {
     if (!isOpen) return undefined;
 
-    const card = cardRef.current!;
-    card.focus();
+    focusedBeforeRef.current = document.activeElement;
 
-    return trapFocus(card);
+    return trapFocus(cardRef.current!);
   }, [isOpen, cardRef]);
+
+  // A screen reader announces the dialog once it takes the focus. Another one may have opened over it in the wait.
+  useEffect(() => {
+    const { activeElement, body } = document;
+    if (!isOpen || !isReady || (activeElement !== body && activeElement !== focusedBeforeRef.current)) return;
+
+    cardRef.current!.focus();
+  }, [cardRef, isOpen, isReady]);
 
   const tapHandlers = useLongPress({
     onStart: hold,
@@ -281,6 +305,8 @@ export default function useStoryPlayer<T>({
   return {
     isOpen,
     shouldRender,
+    isShown,
+    isReady,
     index,
     pageKey,
     pageCount,

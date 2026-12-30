@@ -9,7 +9,9 @@ import type {
 import type { BackendTransportPushEventMap, TransportActivitySliceResult, TransportToken } from './types';
 
 import { getSupportedChains } from '../../util/chain';
+import { getIsPassedByRoute, getShownRoute } from '../../util/swap/route';
 import { updateActivityMetadata } from '../common/helpers';
+import { ARE_SWAP_ROUTES_SHOWN, dropUnknownSwapRoute, getIsSentByRouteAlone } from '../common/swap';
 import { sendUpdateTokens, updateOffCatalogTokens } from '../common/tokens';
 
 /**
@@ -66,14 +68,45 @@ export async function readPastEmptyActivityPages(
 /**
  * Transport activities keep `nftAddress` and put NFT payloads in `nfts`. Classic still expects
  * `activity.nft` inline — restore it from the sidecar before the slice reaches the UI.
+ * `tokenId` is the token whose history the slice is of, none for the main one.
  */
 export function applyActivitySidecars(
   slice: TransportActivitySliceResult,
+  tokenId?: string,
 ): Pick<TransportActivitySliceResult, 'activities' | 'hasMore'> {
+  const activities = ARE_SWAP_ROUTES_SHOWN ? slice.activities : omitRowsBroughtByRoutes(slice, tokenId);
+
   return {
-    activities: restoreActivities(slice.activities, slice.nfts),
+    activities: restoreActivities(activities, slice.nfts),
     hasMore: slice.hasMore,
   };
+}
+
+/**
+ * The page as it is without swap routes, for an app that does not know them. The backend puts the row of a route on the
+ * page of every token the route passes through, and on any page with a later hop, though the row may be hours older than
+ * the page. That app lists a page as it comes and asks for the next one from the last row, so it would skip whatever lies
+ * between the page and such a row. The page of the row's own time brings it, except after the last page, which has it.
+ */
+function omitRowsBroughtByRoutes({ activities, hasMore }: TransportActivitySliceResult, tokenId?: string) {
+  const pageActivities = tokenId
+    ? activities.filter((activity) => activity.kind !== 'swap' || !getIsPassedByRoute(activity, tokenId))
+    : activities;
+  if (!hasMore) return pageActivities;
+
+  const pageRows = pageActivities.filter((activity) => !getMayComeWithHop(activity));
+  // A later hop is a row of the page too, so with no such row every route is here by its own time
+  if (!pageRows.length) return pageActivities;
+
+  const pageStart = Math.min(...pageRows.map(({ timestamp }) => timestamp));
+
+  return pageActivities.filter((activity) => !getMayComeWithHop(activity) || activity.timestamp >= pageStart);
+}
+
+/** Whether a later hop may be all that brings the row of a route to a page: it hides no activity of the page itself */
+function getMayComeWithHop(activity: ApiActivity) {
+  return activity.kind === 'swap' && Boolean(getShownRoute(activity))
+    && !((activity.extra?.reconciliation?.sourceActionIds.length ?? 0) > 1);
 }
 
 /**
@@ -84,7 +117,9 @@ function restoreActivities(
   activities: readonly ApiActivity[],
   nfts: Record<string, ApiNft> | undefined,
 ): ApiActivity[] {
-  return activities.map((activity) => updateActivityMetadata(restoreActivityNft(activity, nfts)));
+  return activities
+    .filter((activity) => ARE_SWAP_ROUTES_SHOWN || activity.kind !== 'swap' || !getIsSentByRouteAlone(activity))
+    .map((activity) => updateActivityMetadata(restoreActivityNft(dropUnknownSwapRoute(activity), nfts)));
 }
 
 function restoreActivityNft(activity: ApiActivity, nfts: Record<string, ApiNft> | undefined): ApiActivity {

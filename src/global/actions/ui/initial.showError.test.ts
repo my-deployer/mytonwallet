@@ -29,11 +29,17 @@ describe('showError', () => {
     });
   });
 
-  it('keeps the plain error for a failure whose outcome is known', async () => {
-    await expect(showError(EvmSmartAccountError.UserOperationFailed)).resolves.toEqual({
+  it.each([
+    EvmSmartAccountError.UserOperationFailed,
+    ApiTransactionError.FeeTooHigh,
+  ])('keeps the plain error for %s, whose outcome is known', async (error) => {
+    await expect(showError(error)).resolves.toEqual({
       title: undefined,
       message: 'Transfer was unsuccessful. Try again later.',
     });
+  });
+
+  it('keeps the plain error for a server error', async () => {
     await expect(showError(ApiCommonError.ServerError)).resolves.toEqual(expect.objectContaining({ title: undefined }));
   });
 });

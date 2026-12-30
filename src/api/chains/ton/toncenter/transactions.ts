@@ -1,3 +1,4 @@
+import type { FetchDemand } from '../../../../util/fetchDemand';
 import type { ApiNetwork, ApiTransaction } from '../../../types';
 import type { ApiTransactionExtended } from '../types';
 import type { AddressBook, Transaction, TransactionMessage } from './types';
@@ -17,6 +18,7 @@ export async function fetchTransactions(options: {
   shouldIncludeFrom?: boolean;
   shouldIncludeTo?: boolean;
   signal?: AbortSignal;
+  demand?: FetchDemand;
 }): Promise<ApiTransaction[]> {
   const {
     network,
@@ -27,6 +29,7 @@ export async function fetchTransactions(options: {
     shouldIncludeFrom,
     shouldIncludeTo,
     signal,
+    demand,
   } = options;
 
   const data: {
@@ -38,7 +41,7 @@ export async function fetchTransactions(options: {
     start_utime: fromTimestamp && toSeconds(fromTimestamp) + (!shouldIncludeFrom ? 1 : 0),
     end_utime: toTimestamp && toSeconds(toTimestamp) - (!shouldIncludeTo ? 1 : 0),
     sort: 'desc',
-  }, signal);
+  }, signal, demand);
 
   const {
     transactions: rawTransactions,

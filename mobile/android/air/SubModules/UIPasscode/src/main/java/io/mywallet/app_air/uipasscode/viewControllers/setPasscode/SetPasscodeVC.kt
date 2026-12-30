@@ -193,6 +193,7 @@ class SetPasscodeVC(
                 )
             )
         }.layoutAnimated(AnimationConstants.VERY_QUICK_ANIMATION)
+        keepAboveKeyboard(passcodeInputView, 16.dp)
         // Handle keyboard close event
         if (
             navigationController?.viewControllers?.lastOrNull() == this &&

@@ -179,6 +179,70 @@ final class RootSearchRestorationTests: XCTestCase {
     }
 
     @available(iOS 17.0, *)
+    func testLayoutChangesWaitForTheSearchPushAndPop() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        try await settle(window)
+        let compact = try navigation(root)
+        UIView.setAnimationsEnabled(true)
+        root.searchController.openSearch()
+        let search = try XCTUnwrap(root.searchController.universalSearchViewController)
+        search.restoresKeyboard = false
+        XCTAssertNotNil(compact.transitionCoordinator)
+
+        changeLayout(root, to: .regular)
+        XCTAssertTrue(try navigation(root) === compact)
+        try await settle(window)
+        let split = try XCTUnwrap((root.children.first as? SplitRootViewController)?.searchNavigationController)
+        XCTAssertTrue(split.topViewController === search)
+        XCTAssertTrue(search.parent === split)
+        XCTAssertFalse(compact.viewControllers.contains(search))
+
+        root.searchController.closeSearch()
+        XCTAssertNotNil(split.transitionCoordinator)
+        changeLayout(root, to: .compact)
+        XCTAssertTrue(try navigation(root) === split)
+        try await settle(window)
+        let restored = try XCTUnwrap(root.children.first as? WNavigationController)
+        XCTAssertEqual(restored.viewControllers.count, 1)
+        XCTAssertNil(search.parent)
+        XCTAssertNil(root.searchController.universalSearchViewController)
+    }
+
+    @available(iOS 17.0, *)
+    func testLayoutChangeDuringCancelledResultPushKeepsSearch() async throws {
+        for initial: UIUserInterfaceSizeClass in [.compact, .regular] {
+            let (root, window) = host(initial)
+            defer { window.isHidden = true }
+            root.searchController.openSearch()
+            try await settle(window)
+            let search = try XCTUnwrap(root.searchController.universalSearchViewController)
+            search.restoresKeyboard = false
+            root.searchController.searchToolbar.endEditing()
+            let source = try navigation(root)
+            let result = UIViewController()
+            UIView.setAnimationsEnabled(true)
+            defer { UIView.setAnimationsEnabled(false) }
+            let push = try XCTUnwrap(source.beginInteractivePush(result))
+            push.update(0.4)
+
+            changeLayout(root, to: opposite(initial))
+            window.layoutIfNeeded()
+            XCTAssertTrue(try navigation(root) === source)
+            push.cancel()
+            try await settle(window)
+
+            let destination = try navigation(root)
+            XCTAssertFalse(destination === source)
+            XCTAssertTrue(destination.topViewController === search)
+            XCTAssertTrue(search.parent === destination)
+            XCTAssertFalse(source.viewControllers.contains(search))
+            XCTAssertNil(result.parent)
+            XCTAssertTrue(root.searchController.isSearchVisible)
+        }
+    }
+
+    @available(iOS 17.0, *)
     func testSearchPrefersTheSectionOfTheScreenItOpensOver() async throws {
         let origins: [(AppTabId, SearchOrigin?)] = [
             (.wallet, nil), (.market, .tokens), (.news, nil), (.futures, .futures), (.agent, .chats), (.explore, .apps),

@@ -365,7 +365,7 @@ private enum SendDappPreview {
         isScam: false,
         isUnknown: true,
         normalizedAddress: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
-        displayedToAddress: "EQCxE6...sDs",
+        displayedToAddress: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
         networkFee: 132456
     )
 
@@ -376,7 +376,7 @@ private enum SendDappPreview {
         isScam: true,
         isUnknown: true,
         normalizedAddress: "EQDtFpEwcFAEcRe5mLVh2N6C0x-_hJEM7W61_JLnSF74p4q2",
-        displayedToAddress: "EQDtFp...q2",
+        displayedToAddress: "EQDtFpEwcFAEcRe5mLVh2N6C0x-_hJEM7W61_JLnSF74p4q2",
         networkFee: 98765
     )
 

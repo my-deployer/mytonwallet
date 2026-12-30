@@ -120,6 +120,7 @@ class SearchSectionCell(context: Context) :
     private val recyclerView = WRecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
         adapter = sectionAdapter
+        itemAnimator = null
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
         addItemDecoration(
@@ -200,8 +201,11 @@ class SearchSectionCell(context: Context) :
             recyclerView.setPadding(0, verticalPadding, 0, verticalPadding)
         }
         updateHeight()
-        sectionAdapter.notifyDataSetChanged()
-        if (contentChanged) {
+        if (!contentChanged) {
+            // Keeps the row under the finger, which a full reload removes
+            sectionAdapter.notifyItemRangeChanged(0, sectionAdapter.itemCount)
+        } else {
+            sectionAdapter.notifyDataSetChanged()
             springSnap.cancel()
             recyclerView.scrollToPosition(0)
         }

@@ -47,6 +47,10 @@ import {
 } from '../../selectors';
 import { getIsAccountSwitchCurrent, switchAccount } from './auth';
 
+// The states in which the user can still change the recipient. In the later ones the recipient is the confirmed one, and
+// no check may replace it. A closed form is here too, as its last check clears `isLoading`.
+const FORM_STATES = new Set([TransferState.None, TransferState.Initial, TransferState.SelectAccount]);
+
 // The token and NFT fee checks share `isLoading`, so only the newest check may clear it
 let activeFeeRequestId = 0;
 
@@ -175,6 +179,9 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
 });
 
 addActionHandler('fetchTransferFee', async (global, actions, payload) => {
+  // The form delays the check, so Confirm can open first
+  if (!isFormState(global)) return;
+
   const requestId = ++activeFeeRequestId;
   global = updateCurrentTransfer(global, { isLoading: true, error: undefined });
   setGlobal(global);
@@ -197,7 +204,7 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
   });
 
   global = getGlobal();
-  if (requestId !== activeFeeRequestId) {
+  if (requestId !== activeFeeRequestId || !isFormState(global)) {
     return;
   }
 
@@ -253,6 +260,7 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
 
 addActionHandler('fetchNftFee', async (global, actions, payload) => {
   const { toAddress, nfts, comment } = payload;
+  if (!isFormState(global)) return;
 
   const requestId = ++activeFeeRequestId;
   global = updateCurrentTransfer(global, { isLoading: true, error: undefined });
@@ -268,7 +276,7 @@ addActionHandler('fetchNftFee', async (global, actions, payload) => {
   });
 
   global = getGlobal();
-  if (requestId !== activeFeeRequestId) {
+  if (requestId !== activeFeeRequestId || !isFormState(global)) {
     return;
   }
 
@@ -489,12 +497,21 @@ addActionHandler('checkTransferAddress', async (global, actions, { address, chai
     return;
   }
 
+  if (!isFormState(global)) return;
+
   const network = selectCurrentNetwork(global);
   const { startId } = global.currentTransfer;
   const result = await callApi('getAddressInfo', chain, network, address);
 
   global = getGlobal();
-  if (global.currentTransfer.startId !== startId) {
+  // The form that has moved on, to Confirm, to another chain or to another address, has another recipient. A domain may
+  // have a different address in each chain.
+  if (
+    global.currentTransfer.startId !== startId
+    || !isFormState(global)
+    || global.currentTransfer.toAddress !== address
+    || getCurrentTransferChain(global) !== chain
+  ) {
     return;
   }
 
@@ -539,6 +556,14 @@ function getTransferPayload(
 
 function getNftTransferComment(chain: ApiChain, comment?: string) {
   return getChainConfig(chain).isTransferPayloadSupported ? comment : undefined;
+}
+
+function isFormState({ currentTransfer: { state } }: GlobalState) {
+  return FORM_STATES.has(state);
+}
+
+function getCurrentTransferChain({ currentTransfer: { nfts, tokenId } }: GlobalState) {
+  return nfts?.length ? nfts[0].chain : getChainByTokenId(tokenId);
 }
 
 /** For cases when the user switches the token before the API result arrives */

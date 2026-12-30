@@ -14,6 +14,9 @@ public struct ApiCheckTransactionDraftResult: Equatable, Codable, Sendable {
     public let addressName: String?
     public let isScam: Bool?
     public let resolvedAddress: String?
+    /// Set when the domain has no address in the chain of the transfer: the chain whose address `resolvedAddress` is. The
+    /// recipient may have no access to that address in the chain of the transfer, so the UI warns about it.
+    public var domainAddressChain: ApiChain?
     public let isToAddressNew: Bool?
     public let isBounceable: Bool?
     public let isMemoRequired: Bool?
@@ -24,6 +27,8 @@ public struct ApiCheckTransactionDraftResult: Equatable, Codable, Sendable {
     /// wallet of My Wallet.
     public let diesel: ApiFetchEstimateDieselResult?
     public let explainedFee: ExplainedTransferFee?
+    /// The part of the full native fee that the chain does not charge and only requires to stay in the wallet
+    public let nativeReserve: BigInt?
     
     // staking extension
     public var tokenAmount: BigInt?

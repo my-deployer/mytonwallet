@@ -1,26 +1,26 @@
-.time,
 .amount {
+  max-width: 100%;
+
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1rem;
   color: var(--color-black);
-  white-space: nowrap;
 }
 
+// An amount wider than the bubble takes several lines
+.amountText {
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+// The amount goes under the title where the bubble has no room for both on one line
 .row {
   display: flex;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
   align-items: baseline;
   justify-content: space-between;
-
-  min-width: 0;
-}
-
-.text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  min-width: 0;
 }
 
 .title {
@@ -31,12 +31,6 @@
   color: var(--color-black);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.date {
-  font-size: 0.8125rem;
-  line-height: 1rem;
-  color: var(--color-gray-2);
 }
 
 .positive {

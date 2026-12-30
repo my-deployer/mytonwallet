@@ -26,7 +26,11 @@ interface OwnProps {
 function TokenIcon({
   token, size, withChainIcon, chainIconTestId, className, iconClassName, children,
 }: OwnProps) {
-  const { symbol, image, chain, tokenId } = token;
+  const { symbol, image: source, chain, tokenId } = token;
+  const image = process.env.APP_ENV === 'development' && process.env.WITH_TEST_IDS === '1'
+    && process.env.WEB_E2E_TOKEN_IMAGES === '1' && source?.startsWith('https://static.mytonwallet.org/')
+    ? getTestImageUrl(source)
+    : source;
   const [loadedImage, setLoadedImage] = useState<string>();
   const [failedImage, setFailedImage] = useState<string>();
   const isNativeToken = getIsNativeToken(tokenId);
@@ -134,3 +138,10 @@ function TokenIcon({
 }
 
 export default memo(TokenIcon);
+
+function getTestImageUrl(source: string) {
+  const path = source.slice('https://static.mytonwallet.org'.length);
+  return /^\/token-images\/generated\/(?:[\w:-]|%3[Aa]){1,100}\.webp(?:\?v=[a-f0-9]{8,64})?$/.test(path)
+    ? `/__e2e${path}`
+    : source;
+}

@@ -9,7 +9,7 @@ import buildClassName from '../../../../util/buildClassName';
 import buildStyle from '../../../../util/buildStyle';
 import { getOrderedAccountChains } from '../../../../util/chain';
 import { formatAccountAddresses } from '../../../../util/formatAccountAddress';
-import { getIsCurrencySymbolAtStart } from '../../../../util/formatNumber';
+import { splitCurrencySymbol } from '../../../../util/formatNumber';
 import { OPEN_CONTEXT_MENU_CLASS_NAME } from './constants';
 
 import { useCachedImage } from '../../../../hooks/useCachedImage';
@@ -135,7 +135,7 @@ function AccountWalletCard({
     onRemoveClick: handleRemoveClick,
   });
 
-  const isSymbolAtStart = balanceData && getIsCurrencySymbolAtStart(balanceData.currencySymbol);
+  const balanceParts = balanceData && splitCurrencySymbol(balanceData.wholePart, balanceData.currencySymbol);
 
   const handleKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.code === 'Enter' || e.code === 'Space') {
@@ -195,15 +195,15 @@ function AccountWalletCard({
                 ref={balanceRef}
                 className={buildClassName(styles.accountBalance, 'rounded-font', withTextGradient && 'gradientText')}
               >
-                {isSymbolAtStart && (
-                  <span className={styles.currencySymbol}>{balanceData.currencySymbol}</span>
+                {balanceParts?.prefix && (
+                  <span className={styles.currencySymbol}>{balanceParts.prefix}</span>
                 )}
-                <span>{balanceData.wholePart}</span>
+                <span>{balanceParts?.wholePart}</span>
                 {balanceData.fractionPart && (
                   <span className={styles.fractionPart}>.{balanceData.fractionPart}</span>
                 )}
-                {!isSymbolAtStart && (
-                  <span className={styles.fractionPart}>&nbsp;{balanceData.currencySymbol}</span>
+                {balanceParts?.suffix && (
+                  <span className={styles.fractionPart}>&nbsp;{balanceParts.suffix}</span>
                 )}
               </div>
             </SensitiveData>

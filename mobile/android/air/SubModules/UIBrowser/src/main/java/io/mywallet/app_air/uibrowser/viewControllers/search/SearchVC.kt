@@ -186,11 +186,15 @@ internal class SearchVC(context: Context, private val onDestroyed: ((SearchVC) -
                 SEARCH_RECENT_CHAT_CELL,
                 GAP_CELL
             )
-        )
+        ).apply {
+            // Without stable ids a late answer removes the row under the finger, and the tap is lost
+            setHasStableIds(true)
+        }
 
     private val recyclerView: WRecyclerView by lazy {
         val rv = WRecyclerView(this)
         rv.adapter = rvAdapter
+        rv.itemAnimator = null
         rv.layoutManager = LinearLayoutManager(context, RecyclerView.VERTICAL, false)
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {

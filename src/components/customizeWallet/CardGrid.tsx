@@ -1,7 +1,7 @@
 import React, { memo } from '../../lib/teact/teact';
 
-import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
-import type { UserToken } from '../../global/types';
+import type { ApiBaseCurrency, ApiNft } from '../../api/types';
+import type { FullBalance } from '../../util/calculateFullBalance';
 
 import { DEFAULT_CARD_ADDRESS } from './constants';
 
@@ -15,13 +15,12 @@ interface OwnProps {
   cards: ApiNft[];
   selectedAddress?: string;
   onCardSelect: (address: string) => void;
-  tokens?: UserToken[];
+  balance?: FullBalance;
   baseCurrency?: ApiBaseCurrency;
-  currencyRates?: ApiCurrencyRates;
 }
 
 function CardGrid({
-  cards, selectedAddress, onCardSelect, tokens, baseCurrency, currencyRates,
+  cards, selectedAddress, onCardSelect, balance, baseCurrency,
 }: OwnProps) {
   const handleCardClick = useLastCallback((address: string) => {
     onCardSelect(address);
@@ -32,9 +31,8 @@ function CardGrid({
       <NftCardItem
         key="default"
         isSelected={selectedAddress === DEFAULT_CARD_ADDRESS}
-        tokens={tokens}
+        balance={balance}
         baseCurrency={baseCurrency}
-        currencyRates={currencyRates}
         onClick={handleCardClick}
       />
       {cards.map((card) => (
@@ -42,9 +40,8 @@ function CardGrid({
           key={card.address}
           card={card}
           isSelected={card.address === selectedAddress}
-          tokens={tokens}
+          balance={balance}
           baseCurrency={baseCurrency}
-          currencyRates={currencyRates}
           onClick={handleCardClick}
         />
       ))}

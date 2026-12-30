@@ -1,5 +1,6 @@
 import { Address } from '@ton/core';
 
+import type { FetchDemand } from '../../../util/fetchDemand';
 import type { ApiNetwork } from '../../types';
 import { ApiCommonError } from '../../types';
 
@@ -17,6 +18,7 @@ export async function resolveAddress(
   address: string,
   skipFormatSelection?: boolean,
   signal?: AbortSignal,
+  demand?: FetchDemand,
 ): Promise<{
   address: string;
   name?: string;
@@ -28,7 +30,7 @@ export async function resolveAddress(
   let domain: string | undefined;
 
   if (isDomain) {
-    const resolvedAddress = await resolveAddressByDomain(network, address, signal);
+    const resolvedAddress = await resolveAddressByDomain(network, address, signal, demand);
     if (!resolvedAddress) {
       return { error: ApiCommonError.DomainNotResolved };
     }
@@ -37,7 +39,7 @@ export async function resolveAddress(
     address = resolvedAddress;
 
     if (!skipFormatSelection) {
-      const addressBook = await fetchAddressBook(network, [address], signal);
+      const addressBook = await fetchAddressBook(network, [address], signal, demand);
       address = addressBook[address].user_friendly;
     }
   }
@@ -68,7 +70,9 @@ export async function resolveAddress(
   return { address, name: domain, isKnownAddressListMissing };
 }
 
-export async function resolveAddressByDomain(network: ApiNetwork, domain: string, signal?: AbortSignal) {
+export async function resolveAddressByDomain(
+  network: ApiNetwork, domain: string, signal?: AbortSignal, demand?: FetchDemand,
+) {
   try {
     const zoneMatch = getDnsDomainZone(domain);
     if (!zoneMatch) {
@@ -76,7 +80,7 @@ export async function resolveAddressByDomain(network: ApiNetwork, domain: string
     }
 
     const result = await raceWithAbortSignal(() => dnsResolve(
-      getTonClient(network),
+      getTonClient(network, demand),
       zoneMatch.zone.resolver,
       zoneMatch.base,
       DnsCategory.Wallet,

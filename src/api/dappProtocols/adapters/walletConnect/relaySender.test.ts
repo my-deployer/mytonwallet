@@ -73,7 +73,7 @@ const parseTransactionForPreview = jest.fn();
 const sendSignedTransaction = jest.fn();
 let handleSessionRequest: ((event: unknown) => Promise<void>) | undefined;
 
-async function requestOverRelay(method: Method, from: string) {
+async function requestOverRelay(method: Method, from: string, overrides: { to?: string; data?: string } = {}) {
   const adapter = createWalletConnectAdapter();
   await adapter.init({
     onUpdate: (update) => updates.push(update),
@@ -84,7 +84,7 @@ async function requestOverRelay(method: Method, from: string) {
   await handleSessionRequest!({
     id: 9,
     topic: TOPIC,
-    params: { chainId: 'eip155:1', request: { method, params: [{ from, to: RECIPIENT, value: '0x1' }] } },
+    params: { chainId: 'eip155:1', request: { method, params: [{ from, to: RECIPIENT, value: '0x1', ...overrides }] } },
   });
 }
 
@@ -125,6 +125,18 @@ describe.each<{ method: Method }>([
     expect(createDappPromise).not.toHaveBeenCalled();
     expect(sendSignedTransaction).not.toHaveBeenCalled();
     expect(updates.some((update) => update.type === 'dappSendTransactions')).toBe(false);
+    expect(walletKit.respondSessionRequest).toHaveBeenCalledTimes(1);
+    expect(walletKit.respondSessionRequest).toHaveBeenCalledWith({
+      topic: TOPIC,
+      response: { id: 9, jsonrpc: '2.0', error: { code: 5000, message: 'USER_REJECTED' } },
+    });
+  });
+
+  it('is answered without a confirmation when it calls the account itself', async () => {
+    await requestOverRelay(method, ADDRESS, { to: ADDRESS.toLowerCase(), data: '0x34fcd5be' });
+
+    expect(updates.some((update) => update.type === 'dappSendTransactions')).toBe(false);
+    expect(createDappPromise).not.toHaveBeenCalled();
     expect(walletKit.respondSessionRequest).toHaveBeenCalledTimes(1);
     expect(walletKit.respondSessionRequest).toHaveBeenCalledWith({
       topic: TOPIC,

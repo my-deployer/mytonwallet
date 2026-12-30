@@ -3,8 +3,10 @@ import {
   createChunkLoader,
   handleChunkLoadError,
   isChunkLoadError,
+  muteChunkLoadError,
   reportApiChunkLoadError,
 } from './chunkLoading';
+import { pause } from './schedulers';
 
 const CHROMIUM_ERROR = new TypeError('Failed to fetch dynamically imported module: https://x.io/chart.OLD.js');
 const FIREFOX_ERROR = new TypeError('error loading dynamically imported module: https://x.io/chart.OLD.js');
@@ -80,14 +82,27 @@ describe('chunk load error events', () => {
     callback.mockClear();
   });
 
-  it('reports a failed chunk import on the main thread', () => {
+  it('reports a failed chunk import on the main thread', async () => {
     window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: CHROMIUM_ERROR }));
+    await pause(10);
     expect(callback).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores a module that failed while evaluating', () => {
+  it('ignores a module that failed while evaluating', async () => {
     window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: EVALUATION_ERROR }));
+    await pause(10);
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('reports a chunk that failed ahead once the user asks for it', async () => {
+    const err = new TypeError(CHROMIUM_ERROR.message);
+    window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: err }));
+    await Promise.reject(err).catch(muteChunkLoadError);
+    await pause(10);
+    expect(callback).not.toHaveBeenCalled();
+
+    handleChunkLoadError('test')(err);
+    expect(callback).toHaveBeenCalledTimes(1);
   });
 
   it('reports a failed chunk import in the API worker', () => {

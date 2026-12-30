@@ -6,7 +6,6 @@ import type { PlotMarker } from '../sections/Plot';
 import type { PlotMarkerDetailsRow } from '../sections/PlotMarkerDetails';
 
 import {
-  getIsSwapFailed,
   getSwapTitle,
   getTransactionAmountDisplayMode,
   getTransactionTitle,
@@ -17,7 +16,7 @@ import { bigintAbs } from '../../../util/bigint';
 import { SECOND } from '../../../util/dateFormat';
 import { toDecimal } from '../../../util/decimals';
 import { formatCurrencyExtended } from '../../../util/formatNumber';
-import { lerp } from '../../../util/math';
+import { getSwapDisplay } from '../../../util/swap/route';
 import { getUiAddon } from '../../../addons';
 
 /** The activities the chart marks. A perps operation is no trade of the token: the Futures screens show it. */
@@ -39,8 +38,7 @@ export function buildActivityMarkers(
     const time = activity.timestamp / SECOND;
     if (time < firstTime || !getIsMarked(activity, tokenId)) continue;
 
-    const tone = getIsIncoming(activity, tokenId) ? 'positive' : 'negative';
-    markers.push({ key: id, time, price: findPriceAt(history, time), icon: getMarkerIcon(activity, tone), tone });
+    markers.push({ key: id, time, tone: getIsIncoming(activity, tokenId) ? 'positive' : 'negative' });
   }
 
   return markers;
@@ -55,7 +53,6 @@ export function buildActivityMarkerRows(
 ): PlotMarkerDetailsRow[] {
   return activities.flatMap((activity) => (activity.kind === 'perps' ? [] : [{
     key: activity.id,
-    time: activity.timestamp,
     title: activity.kind === 'swap'
       ? getSwapTitle(activity, lang)
       : getTransactionTitle(
@@ -76,10 +73,13 @@ function getIsMarked(activity: ApiActivity, tokenId: string): activity is Marked
   if (activity.kind === 'perps') return false;
 
   if (activity.kind === 'swap') {
-    return !getIsSwapFailed(activity)
+    // A coin a route only passes through is neither bought nor sold by it
+    const { from, to, isFailed } = getSwapDisplay(activity);
+
+    return !isFailed
       && !activity.isCanceled
-      && activity.from !== activity.to
-      && (activity.from === tokenId || activity.to === tokenId);
+      && from !== to
+      && (from === tokenId || to === tokenId);
   }
 
   const { type, amount, nft, status } = activity;
@@ -92,22 +92,13 @@ function getIsMarked(activity: ApiActivity, tokenId: string): activity is Marked
 }
 
 function getIsIncoming(activity: MarkedActivity, tokenId: string) {
-  return activity.kind === 'swap' ? activity.to === tokenId : activity.isIncoming;
-}
-
-function getMarkerIcon(activity: MarkedActivity, tone: PlotMarker['tone']) {
-  const isIncoming = tone === 'positive';
-  if (activity.kind === 'swap') return isIncoming ? 'icon-trend-up' : 'icon-trend-down';
-  if (activity.type !== undefined) return 'icon-earn';
-
-  return isIncoming ? 'icon-receive-alt' : 'icon-send-alt';
+  return activity.kind === 'swap' ? getSwapDisplay(activity).to === tokenId : activity.isIncoming;
 }
 
 function formatAmount(activity: MarkedActivity, token: UserToken) {
   if (activity.kind === 'swap') {
-    const amount = activity.to === token.tokenId
-      ? activity.toAmount.replace(/^-/, '')
-      : `-${activity.fromAmount.replace(/^-/, '')}`;
+    const { to, fromAmount, toAmount } = getSwapDisplay(activity);
+    const amount = to === token.tokenId ? toAmount.replace(/^-/, '') : `-${fromAmount.replace(/^-/, '')}`;
 
     return formatCurrencyExtended(amount, token.symbol, false, getAssetAmountFractionDigits(token, amount));
   }
@@ -116,22 +107,4 @@ function formatAmount(activity: MarkedActivity, token: UserToken) {
   const amount = toDecimal(shouldHideSign ? bigintAbs(activity.amount) : activity.amount, token.decimals);
 
   return formatCurrencyExtended(amount, token.symbol, shouldHideSign, getAssetAmountFractionDigits(token, amount));
-}
-
-function findPriceAt(history: ApiHistoryList, time: number) {
-  let low = 0;
-  let high = history.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (history[middle][0] < time) low = middle + 1;
-    else high = middle;
-  }
-
-  if (low === history.length) return history[low - 1][1];
-  if (low === 0) return history[0][1];
-
-  const [previousTime, previousPrice] = history[low - 1];
-  const [nextTime, nextPrice] = history[low];
-
-  return lerp(previousPrice, nextPrice, (time - previousTime) / (nextTime - previousTime));
 }

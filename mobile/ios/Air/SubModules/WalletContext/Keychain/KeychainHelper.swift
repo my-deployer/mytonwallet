@@ -190,13 +190,12 @@ public struct KeychainHelper {
         try WalletKeychainStore.deleteAll(walletStores)
     }
 
-    /// Deletes all wallets and keeps the device's support push token, which the next Agent identity takes over from the
-    /// forgotten one if support still has it there. `supportPush.ts` names the records.
+    /// Keep the installation ID across wallet resets and the support push token for the next Agent identity.
     public static func resetWallets() throws {
         log.info("resetWallets")
         try WalletKeychainStore.deleteAll(
             walletStores,
-            keptSdkRecords: ["agentV2SupportPushToken", "agentV2SupportPushRegisteredToken"]
+            keptSdkRecords: ["clientId", "agentV2SupportPushToken", "agentV2SupportPushRegisteredToken"]
         )
     }
 }

@@ -130,7 +130,9 @@ struct TransferRow: View {
         var result = AttributedString(lang("to") + " ")
         result.font = WTypography.font(.supporting)
 
-        let addresses = [transfer.toAddress, transfer.payloadRecipientAddress].compactMap { $0 }
+        let displayedToAddress = transfer.displayedToAddress
+        let recipientAddress = transfer.payloadRecipientAddress.flatMap { $0 == displayedToAddress ? nil : $0 }
+        let addresses = [displayedToAddress, recipientAddress].compactMap { $0 }
         for (index, address) in addresses.enumerated() {
             if index > 0 {
                 var separator = AttributedString(" · ")

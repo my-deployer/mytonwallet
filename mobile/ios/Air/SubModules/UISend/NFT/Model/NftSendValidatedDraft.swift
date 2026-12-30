@@ -25,7 +25,8 @@ struct NftSendValidatedDraft: Equatable, Sendable {
                 resolvedAddress: apiDraft.resolvedAddress,
                 addressName: apiDraft.addressName,
                 isScam: apiDraft.isScam == true,
-                error: apiDraft.error
+                error: apiDraft.error,
+                domainAddressChain: apiDraft.domainAddressChain
             ),
             explainedFee: apiDraft.explainedFee,
             requiresMemo: !isSendAddressDraftError(apiDraft.error)

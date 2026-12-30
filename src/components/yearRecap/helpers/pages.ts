@@ -81,7 +81,8 @@ type ResultPage = Pick<RecapPage, 'id' | 'results' | 'createArtwork'> & {
 interface PageSource {
   recap: ApiYearRecap;
   baseCurrency: ApiBaseCurrency;
-  tokensById: Record<string, ApiTokenWithPrice>;
+  /** The tokens can load after the pages, which get ready before the user opens them */
+  getTokensById: () => Record<string, ApiTokenWithPrice>;
   lang: LangFn;
   areAmountsHidden: boolean;
 }
@@ -116,12 +117,12 @@ const HIDDEN_AMOUNT = '***';
  */
 export function buildRecapPages(
   { recap, baseCurrency }: YearRecapEntry,
-  tokensById: Record<string, ApiTokenWithPrice>,
+  getTokensById: PageSource['getTokensById'],
   lang: LangFn,
   areAmountsHidden = false,
 ): RecapPage[] {
   const source: PageSource = {
-    recap, baseCurrency, tokensById, lang, areAmountsHidden,
+    recap, baseCurrency, getTokensById, lang, areAmountsHidden,
   };
   const resultPages = compact([
     buildSwapsPage(source),
@@ -162,13 +163,17 @@ function buildIntroPage({ recap, lang }: PageSource): RecapPage {
   };
 }
 
-function buildSwapsPage({ recap, tokensById, lang }: PageSource): ResultPage | undefined {
+function buildSwapsPage({ recap, getTokensById, lang }: PageSource): ResultPage | undefined {
   const { swapCount, topSwapTokenIds, isPartial } = recap;
   if (!swapCount) return undefined;
 
   const title = lang('$year_recap_swaps');
   const value = formatCount(swapCount, isPartial);
-  const tokens = compact(topSwapTokenIds.map((tokenId) => tokensById[tokenId])).slice(0, SWAP_TOKEN_LIMIT);
+  const getTokens = () => {
+    const tokensById = getTokensById();
+
+    return compact(topSwapTokenIds.map((tokenId) => tokensById[tokenId])).slice(0, SWAP_TOKEN_LIMIT);
+  };
 
   return {
     id: 'swaps',
@@ -178,7 +183,7 @@ function buildSwapsPage({ recap, tokensById, lang }: PageSource): ResultPage | u
       title,
       count: swapCount,
       format: createCountFormat(swapCount, value),
-      tokens: tokens.map((token) => ({
+      tokens: getTokens().map((token) => ({
         initials: getInitials(token.name || token.symbol),
         loadLogo: () => loadTokenLogo(token),
       })),

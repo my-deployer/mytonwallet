@@ -3,6 +3,7 @@ import type {
   AccountInitData,
   BackendTransportChainEventMaps,
   BackendTransportChainSubscriptions,
+  BackendTransportEthereumEventMap,
   BackendTransportPushEvent,
   BackendTransportPushEventMap,
   BackendTransportRpcMap,
@@ -276,8 +277,8 @@ export class BackendTransportSdk {
     return this.#request('getMarketData', params);
   }
 
-  getAssetsPrices() {
-    return this.#request('getAssetsPrices', undefined);
+  getAssetsPrices(params?: BackendTransportRpcMap['getAssetsPrices']['params']) {
+    return this.#request('getAssetsPrices', params);
   }
 
   getNonBackendAssets(params: TransportGetNonBackendAssetsParams) {
@@ -308,6 +309,15 @@ export class BackendTransportSdk {
       event: E,
       listener: (payload: BackendTransportTronEventMap[E]) => void,
     ) => this.#onChainEvent('tron', accountId, event, listener),
+  };
+
+  readonly ethereum = {
+    /** Returns a function that stops listening */
+    onEvent: <E extends keyof BackendTransportEthereumEventMap>(
+      accountId: string,
+      event: E,
+      listener: (payload: BackendTransportEthereumEventMap[E]) => void,
+    ) => this.#onChainEvent('ethereum', accountId, event, listener),
   };
 
   /**

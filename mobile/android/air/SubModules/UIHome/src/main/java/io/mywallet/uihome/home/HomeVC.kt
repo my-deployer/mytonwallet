@@ -109,7 +109,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     ActivityListView.Delegate,
     WThemedView,
     WProtectedView,
-    ISortableView {
+    ISortableView,
+    WalletCore.EventObserver {
     companion object {
         private const val TOP_TABS_CARD_OFFSET = 7
         private const val WIDE_HOME_TOP_GAP_REDUCTION = 10
@@ -143,7 +144,11 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     private var restoreScrollOnAppear = false
     private val hasTopTabs = mode == MScreenMode.Default
 
-    override fun wideLayoutChanged() {
+    override fun onWalletEvent(walletEvent: WalletEvent) {
+        if (walletEvent == WalletEvent.WideLayoutChanged) wideLayoutChanged()
+    }
+
+    private fun wideLayoutChanged() {
         infoBannerPlacementChanged()
         val nowWide = isWideHome
         if (appliedWideHome == nowWide) return
@@ -1004,6 +1009,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             is MScreenMode.SingleWallet -> mode.accountId
         }
         initialAccountId?.let(NftStore::preloadCollections)
+        // `HomeVM` observes events only once the bridge is ready, and the window can change its width before that
+        WalletCore.registerObserver(this)
 
         view.addView(activityListViewsContainer, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         view.addView(
@@ -1110,6 +1117,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         topOverlayHeightAnimator?.cancel()
         wideActionBarSpaceAnimator?.cancel()
         initialContentRenderCallback = null
+        WalletCore.unregisterObserver(this)
         homeVM.destroy()
         infoBannersByAccount.clear()
         if (mode is MScreenMode.SingleWallet &&

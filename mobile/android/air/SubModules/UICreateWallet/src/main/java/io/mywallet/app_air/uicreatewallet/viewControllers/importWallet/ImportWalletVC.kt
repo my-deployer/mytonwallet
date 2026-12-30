@@ -68,6 +68,7 @@ import io.mywallet.app_air.walletcore.helpers.PrivateKeyHelper
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import java.lang.ref.WeakReference
 import kotlin.math.max
+import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
 class ImportWalletVC(
@@ -315,7 +316,7 @@ class ImportWalletVC(
             wordInputView.onFocusChanged = { hasFocus ->
                 if (hasFocus) {
                     activeField = wordInputView
-                    suggestionView.attachToWordInput(wordInputView)
+                    attachSuggestionsToActiveField()
                     scrollToWordInput(wordInputView)
                 } else {
                     wordInputView.checkValue()
@@ -426,9 +427,23 @@ class ImportWalletVC(
             navigationController?.imeInsetBottom ?: 0
         )
 
+    private val topBarBottom: Int
+        get() = (navigationController?.getSystemBars()?.top ?: 0) + WNavigationBar.DEFAULT_HEIGHT.dp
+
     // Suggestions height plus their bottom margin, see applySuggestionViewConstraints
+    private val fullSuggestionFootprint = 64.dp + 8.dp
+
+    // In landscape a phone has room above the keyboard for the focused field only
+    private val hasRoomForSuggestions: Boolean
+        get() = view.height == 0 ||
+            view.height - topBarBottom - bottomInset >= 48.dp + fullSuggestionFootprint
+
     private val suggestionFootprint: Int
-        get() = 64.dp + 8.dp
+        get() = if (hasRoomForSuggestions) fullSuggestionFootprint else 0
+
+    private fun attachSuggestionsToActiveField() {
+        suggestionView.attachToWordInput(activeField?.takeIf { hasRoomForSuggestions })
+    }
 
     private fun setActiveWordCount(count: Int) {
         if (activeWordCount == count) return
@@ -493,6 +508,7 @@ class ImportWalletVC(
         scrollView.bottomObscuredInset = bottomInset + suggestionFootprint
         applyWordInputConstraints(scrollingContentView)
         applySuggestionViewConstraints()
+        attachSuggestionsToActiveField()
         if (isKeyboardOpen != wasKeyboardOpen) {
             scrollToActiveFieldAfterLayout()
         }
@@ -505,6 +521,17 @@ class ImportWalletVC(
                         ?: 0
                     )
             )
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        if (h == oldH) return
+        // Insets of a rotated window can come before its new height. Posted, as this runs inside a layout pass
+        view.post {
+            if (isDestroyed) return@post
+            insetsUpdated()
+            scrollToActiveFieldAfterLayout()
         }
     }
 
@@ -570,9 +597,8 @@ class ImportWalletVC(
     }
 
     private fun scrollToWordInput(input: WWordInput) {
-        val visibleTop = (navigationController?.getSystemBars()?.top ?: 0) +
-            WNavigationBar.DEFAULT_HEIGHT.dp + 16.dp
-        val visibleBottom = scrollView.height - bottomInset - 48.dp - 32.dp
+        val visibleBottom = scrollView.height - bottomInset - suggestionFootprint - 8.dp
+        val visibleTop = min(topBarBottom + 16.dp, visibleBottom - input.height)
         var target = if (hasAlignedFirstRow) {
             scrollView.scrollY
         } else {

@@ -8,6 +8,7 @@ public final class ToastController {
     private weak var containerView: UIView?
 
     private var toastView: ToastView?
+    private var keyboardView: UIView?
     private var toastHider: DispatchWorkItem?
     private var currentToastIdentity: ToastIdentity?
     /// The `onHide` of each toast shown as the one on screen
@@ -106,9 +107,19 @@ public final class ToastController {
 
         toastView.translatesAutoresizingMaskIntoConstraints = false
         containerView.addSubview(toastView)
-        // Above the keyboard. Without it, a screen's own guide stands at the screen's safe area, which the toolbar of the
-        // main screens deepens past its top, and would lift the toast off the toolbar; the window's stands at the window's.
-        let keyboardGuide = containerView.window?.keyboardLayoutGuide ?? containerView.keyboardLayoutGuide
+        // The screen's own keyboard guide rests at its safe area, which the toolbar of the main screens deepens past its
+        // top, and would lift the toast off the toolbar; the window's guide gets no frame. This view's leaves it out.
+        let keyboardView = UIView(frame: containerView.bounds)
+        keyboardView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        keyboardView.isUserInteractionEnabled = false
+        containerView.insertSubview(keyboardView, belowSubview: toastView)
+        self.keyboardView = keyboardView
+        var keyboardGuide = keyboardView.keyboardLayoutGuide
+        if #available(iOS 17.0, *) {
+            keyboardGuide.usesBottomSafeArea = false
+        } else if let window = containerView.window {
+            keyboardGuide = window.keyboardLayoutGuide
+        }
         var constraints = [
             toastView.bottomAnchor.constraint(lessThanOrEqualTo: keyboardGuide.topAnchor, constant: -12),
             toastView.leftAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.leftAnchor, constant: 12),
@@ -177,8 +188,9 @@ public final class ToastController {
         hideHandlers = []
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
             toastView.setShown(false)
-        } completion: { _ in
+        } completion: { [keyboardView] _ in
             toastView.removeFromSuperview()
+            keyboardView?.removeFromSuperview()
             outgoing.forEach { $0() }
         }
         let animation = Self.makeScaleAnimation(from: 1, to: Self.overlayHiddenScale)
@@ -186,6 +198,7 @@ public final class ToastController {
         animation.isRemovedOnCompletion = false
         toastView.layer.add(animation, forKey: "scale")
         self.toastView = nil
+        keyboardView = nil
     }
 
     static let overlayHiddenScale: CGFloat = 0.96

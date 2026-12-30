@@ -11,6 +11,7 @@ import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
 import { buildAgentV2HostAuthority } from '../../global/agentV2/buildHostContext';
 import { getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
 import {
+  selectAccountPerpsEquity,
   selectAccountStakingStates,
   selectCurrentAccountId,
   selectCurrentAccountTokens,
@@ -113,7 +114,10 @@ function selectAgentV2HintWalletState(global: GlobalState): AgentV2HintWalletSta
   if (!accountId || !tokens) return undefined;
 
   const { primaryValue } = calculateFullBalance(
-    tokens, selectAccountStakingStates(global, accountId), global.currencyRates[global.settings.baseCurrency],
+    tokens,
+    selectAccountStakingStates(global, accountId),
+    global.currencyRates[global.settings.baseCurrency],
+    selectAccountPerpsEquity(global, accountId),
   );
   return primaryValue === '0' ? 'empty' : 'funded';
 }

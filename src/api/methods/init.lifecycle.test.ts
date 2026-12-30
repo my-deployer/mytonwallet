@@ -1,5 +1,6 @@
 import type { OnApiUpdate } from '../types';
 
+import { onFocusAwareDelay, setIsAppFocused } from '../../util/focusAwareDelay';
 import { logDebugError } from '../../util/logs';
 import { fetchBackendReferrer } from '../common/backend';
 import { addHooks } from '../hooks';
@@ -115,6 +116,30 @@ it('completes the current init and installs its polling, dApp updater and hooks'
   expect(methods.initDapps).toHaveBeenCalledWith(updater);
   expect(addHooks).toHaveBeenCalledTimes(1);
   expect(startWebFirstLaunchReporting).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { wasFocused: false, isAppFocused: true, expectedDelay: 1000 },
+  { wasFocused: true, isAppFocused: false, expectedDelay: 5000 },
+  { wasFocused: false, isAppFocused: undefined, expectedDelay: 5000 },
+])('starts with focus $isAppFocused after a window left it $wasFocused', async (
+  { wasFocused, isAppFocused, expectedDelay },
+) => {
+  await init(jest.fn(), {});
+  setIsAppFocused(wasFocused);
+  destroy();
+  await init(jest.fn(), { isAppFocused });
+
+  jest.useFakeTimers();
+  const onDelay = jest.fn();
+  onFocusAwareDelay(1000, 5000, onDelay);
+  jest.advanceTimersByTime(expectedDelay - 1);
+  const earlyCallCount = onDelay.mock.calls.length;
+  jest.advanceTimersByTime(1);
+  jest.useRealTimers();
+  setIsAppFocused(true);
+  expect(earlyCallCount).toBe(0);
+  expect(onDelay).toHaveBeenCalledTimes(1);
 });
 
 it('handles a referrer request failing after initialization without interrupting the wallet', async () => {

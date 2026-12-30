@@ -2,7 +2,6 @@ import Foundation
 import WalletContext
 import WalletCoreTypes
 
-private let wrappedTonTokenId = "ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez"
 private let unknownTokenSymbol = "[Unknown]"
 
 extension ApiUpdate {
@@ -225,11 +224,11 @@ extension ApiUpdate.DappSendTransactions {
     }
 
     private func balanceTokenId(for tokenId: String) -> String {
-        tokenId == wrappedTonTokenId ? ApiChain.ton.nativeToken.tokenId : tokenId
+        tokenId == STON_PTON_TOKEN_ID ? ApiChain.ton.nativeToken.tokenId : tokenId
     }
 
     @MainActor private func insufficientSymbol(for tokenId: String) -> String {
-        if tokenId == wrappedTonTokenId {
+        if tokenId == STON_PTON_TOKEN_ID {
             return ApiChain.ton.nativeToken.symbol
         }
 

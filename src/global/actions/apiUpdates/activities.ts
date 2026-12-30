@@ -5,7 +5,7 @@ import type {
   ApiChain,
   ApiNft,
 } from '../../../api/types';
-import type { GlobalState } from '../../types';
+import type { AccountState, GlobalState } from '../../types';
 
 import { MYWALLET_CARDS_COLLECTION } from '../../../config';
 import {
@@ -33,6 +33,7 @@ import { SEC } from '../../../api/constants';
 import { getIsTinyOrScamTransaction } from '../../helpers';
 import { runActivityUpdateInOrder } from '../../helpers/activityUpdateQueue';
 import {
+  getIsRouteRowOpen,
   selectCexSwapRefreshContextActivities,
   selectFuturesReconciliationActivities,
 } from '../../helpers/cexSwapRefresh';
@@ -54,6 +55,7 @@ import {
   replaceCurrentSwapId,
   replaceCurrentTransferId,
   replacePendingActivities,
+  settleLocalSwapRoutes,
   updateNft,
   whitelistNft,
 } from '../../reducers';
@@ -160,11 +162,12 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
           global,
           [...confirmedActivities, ...reconciliation?.patch.upsert ?? []],
         );
+        global = settleLocalSwapRoutes(global, accountId);
 
         // A snapshot carries one page, and a push comes for a change the backend sees while subscribed. A pending row
         // older than the page that settled meanwhile gets neither, so the backend is told which ones are still held.
         // More of them than it reads in one request is a cache gone stale, which reading the history again settles.
-        const heldRows = getHeldBackendActivities(selectAccountState(global, accountId)?.activities?.byId, snapshotIds);
+        const heldRows = getHeldBackendActivities(selectAccountState(global, accountId)?.activities, snapshotIds);
         if (heldRows.length > MAX_HELD_ACTIVITIES) {
           global = dropActivitiesBeyondPage(global, accountId, snapshotIds, pageChains);
         } else if (heldRows.length) {
@@ -272,6 +275,7 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
           global = applyActivitiesPatch(global, accountId, reconciliation.patch);
         }
         global = forgetFuturesActivitiesWithoutTransport(global, activities);
+        global = settleLocalSwapRoutes(global, accountId);
 
         setGlobal(global);
       });
@@ -327,6 +331,7 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
           ...reconciledPendingActivities ?? [],
           ...reconciliation?.patch.upsert ?? [],
         ]);
+        global = settleLocalSwapRoutes(global, accountId);
 
         const isFuturesDisabled = selectIsFuturesDisabled(global);
         notifyAboutNewActivities(
@@ -353,13 +358,15 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
  * The pending rows the backend owns among the activities held beyond a snapshot: the swaps and the perps operations,
  * and the local rows of this SDK that stand for them until their backend rows come, which only those replace. A
  * pending activity of a chain is no row of the backend's, and the snapshot handling has dropped it already. A Futures
- * deposit through Near Intents is followed by its perps row: the transport never sends the swap kept for it.
+ * deposit through Near Intents is followed by its perps row: the transport never sends the swap kept for it. The rows of
+ * a route are among them until it is over, whether or not their own swaps are.
  */
-function getHeldBackendActivities(byId: Record<string, ApiActivity> | undefined, snapshotIds: ReadonlySet<string>) {
-  return Object.values(byId ?? {})
+function getHeldBackendActivities(activities: AccountState['activities'], snapshotIds: ReadonlySet<string>) {
+  return Object.values(activities?.byId ?? {})
     .filter((activity) => !snapshotIds.has(activity.id)
       && getBackendRowId(activity) !== undefined
-      && getIsActivityPendingForUser(activity));
+      && (getIsActivityPendingForUser(activity)
+        || (activity.kind === 'swap' && getIsRouteRowOpen(activities!, activity))));
 }
 
 /**

@@ -390,6 +390,7 @@ function TransferInitial({
   const hasCommentError = isCommentRequired && !comment;
   const transferError = resolveTransferError({
     isMultisig,
+    isAddressValid,
     hasAddressFormatError,
     toAddressError,
     isAmountGreaterThanBalance,

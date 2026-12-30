@@ -9,5 +9,6 @@ data class MApiGetAddressInfoResult(
     val isMemoRequired: Boolean? = null,
     val isScam: Boolean? = null,
     val isBounceable: Boolean? = null,
-    val error: MApiAnyDisplayError? = null
+    val error: MApiAnyDisplayError? = null,
+    val domainAddressChain: String? = null
 )

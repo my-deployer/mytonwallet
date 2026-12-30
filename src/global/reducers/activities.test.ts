@@ -1,7 +1,12 @@
-import type { ApiFuturesActivity, ApiSwapActivity, ApiTransactionActivity } from '../../api/types';
+import type {
+  ApiActivity, ApiFuturesActivity, ApiOperation, ApiSwapActivity, ApiTransactionActivity,
+} from '../../api/types';
 import type { GlobalState } from '../types';
 
 import { TRC20_USDT_MAINNET, TRX } from '../../config';
+import {
+  makeRouteHopRow, makeRouteRow, makeSwapRoute, ROUTE_STARTED_AT,
+} from '../../../tests/helpers/swapRouteFixtures';
 import { INITIAL_STATE } from '../initialState';
 import {
   addInitialAccountActivities,
@@ -12,6 +17,7 @@ import {
   removeActivities,
   removeFuturesActivities,
   replaceCurrentActivityId,
+  settleLocalSwapRoutes,
   updateActivity,
 } from './activities';
 
@@ -720,5 +726,306 @@ describe('removeFuturesActivities', () => {
     expect(activities.byId[localRow.id]).toBeUndefined();
     expect(activities.idsMain).toEqual([transfer.id]);
     expect(activities.byId[transfer.id].shouldHide).toBeFalsy();
+  });
+});
+
+describe('a swap route shown on the row of its first swap', () => {
+  const stopped = makeSwapRoute({ revision: 6, state: 'stopped' });
+  const getActivities = (global: GlobalState) => global.byAccountId[ACCOUNT_ID].activities!;
+
+  /** The store holds the activities, and the histories of the tokens as far as `idsByTokenId` lists them */
+  function hold(activities: ApiActivity[], idsByTokenId: Record<string, string[]>, fields: AnyLiteral = {}) {
+    const global = buildGlobal();
+    global.byAccountId[ACCOUNT_ID] = {
+      activities: {
+        byId: Object.fromEntries(activities.map((activity) => [activity.id, activity])),
+        idsMain: activities.filter(({ shouldHide }) => !shouldHide).map(({ id }) => id),
+        idsByTokenId,
+        ...fields,
+      },
+    };
+    return global;
+  }
+
+  it('leaves the histories of the tokens it passed through once it stopped, and its hops enter theirs', () => {
+    const route = makeRouteRow();
+    const received = makeActivity('received', 'solana:pump', ROUTE_STARTED_AT + 1);
+    const global = hold([makeRouteHopRow(), received, route], {
+      'ton:dust': [route.id], 'ton:native': [route.id], 'solana:native': [route.id],
+      'solana:pump': [received.id, route.id],
+    });
+
+    const hop = makeRouteHopRow({ status: 'completed', routeSwapId: undefined, shouldHide: undefined });
+    const activities = getActivities(applyActivitiesPatch(global, ACCOUNT_ID, {
+      upsert: [hop, { ...route, route: stopped }], removeIds: [],
+    }));
+
+    expect(activities.idsMain).toEqual([hop.id, received.id, route.id]);
+    expect(activities.idsByTokenId).toEqual({
+      'ton:dust': [route.id], 'ton:native': [hop.id, route.id], 'solana:native': [hop.id],
+      'solana:pump': [received.id],
+    });
+  });
+
+  it('leaves a history it was alone in to be loaded anew, unless that was the whole of it', () => {
+    const route = makeRouteRow();
+    const global = hold([route], { 'solana:native': [route.id], 'solana:pump': [route.id] }, {
+      isHistoryEndReachedByTokenId: { 'solana:pump': true },
+    });
+
+    const activities = getActivities(applyActivitiesPatch(global, ACCOUNT_ID, {
+      upsert: [{ ...route, route: stopped }], removeIds: [],
+    }));
+
+    expect(activities.idsByTokenId).toEqual({ 'solana:pump': [] });
+  });
+
+  it('enters a history only where it is loaded as far as the route', () => {
+    const plain = makeRouteRow({ route: undefined });
+    const older = makeActivity('older', 'ton:native', ROUTE_STARTED_AT - 1);
+    const newer = makeActivity('newer', 'solana:native', ROUTE_STARTED_AT + 1);
+    const all = makeActivity('all', 'solana:pump', ROUTE_STARTED_AT + 1);
+    const held = [newer, all, plain, older];
+    const lists = { 'ton:native': [plain.id, older.id], 'solana:native': [newer.id], 'solana:pump': [all.id] };
+
+    const activities = getActivities(addNewActivities(
+      hold(held, lists, { isHistoryEndReachedByTokenId: { 'solana:pump': true } }), ACCOUNT_ID, [makeRouteRow()],
+    ));
+
+    expect(activities.idsByTokenId).toEqual({
+      'ton:native': [plain.id, older.id],
+      // The page that goes on from the newer activity brings the route
+      'solana:native': [newer.id],
+      'solana:pump': [all.id, plain.id],
+    });
+  });
+
+  it('enters as a row the store did not hold only its own two tokens and what is loaded as far as it', () => {
+    const older = makeActivity('older', 'solana:native', ROUTE_STARTED_AT - 1);
+    const newer = makeActivity('newer', 'solana:usdc', ROUTE_STARTED_AT + 1);
+    const { hops } = makeSwapRoute();
+    // DUST -> TON -> SOL -> USDC -> PUMP: the history of PUMP was never opened, and that of USDC only to `newer`
+    const route = makeRouteRow({ route: makeSwapRoute({ hops: [
+      ...hops.slice(0, 2),
+      { ...hops[2], to: 'solana:usdc' },
+      { ...hops[2], from: 'solana:usdc' },
+    ] }) });
+
+    const activities = getActivities(addNewActivities(
+      hold([newer, older], { 'solana:native': [older.id], 'solana:usdc': [newer.id] }), ACCOUNT_ID, [route],
+    ));
+
+    expect(activities.idsMain).toEqual([newer.id, route.id, older.id]);
+    expect(activities.idsByTokenId).toEqual({
+      'ton:dust': [route.id],
+      'ton:native': [route.id],
+      'solana:native': [route.id, older.id],
+      // Its first page, or the one that goes on from the newer activity, brings the route
+      'solana:usdc': [newer.id],
+    });
+  });
+
+  it('enters the history of the coin it bought that was loaded while it ran, before it got there', () => {
+    const route = makeRouteRow();
+    // The page of a token ends at its newest activity, and the history of a coin never held before is empty
+    const older = makeActivity('older', 'ton:native', ROUTE_STARTED_AT - 1);
+    const newer = makeActivity('newer', 'solana:native', ROUTE_STARTED_AT + 1);
+    let global = hold([newer, route, older], {
+      'ton:native': [older.id], 'solana:native': [newer.id], 'solana:pump': [],
+    }, { isHistoryEndReachedByTokenId: { 'solana:pump': true } });
+
+    // What the last hop brought comes first, hidden under its swap, and leaves the history of the coin empty again
+    const lastHop = makeRouteHopRow({ id: '103::backend-swap', from: 'solana:native', to: 'solana:pump' });
+    const bought = { ...makeActivity('bought', 'solana:pump', ROUTE_STARTED_AT + 2), shouldHide: true };
+    global = addNewActivities(global, ACCOUNT_ID, [bought], 'solana');
+    global = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [bought, lastHop], removeIds: [] });
+
+    const { hops } = makeSwapRoute();
+    const completed = makeSwapRoute({
+      revision: 9, state: 'completed', hops: hops.map((hop) => ({ ...hop, state: 'done' })),
+    });
+    const activities = getActivities(applyActivitiesPatch(global, ACCOUNT_ID, {
+      upsert: [{ ...route, route: completed }], removeIds: [],
+    }));
+
+    expect(activities.idsByTokenId).toEqual({
+      'ton:native': [route.id, older.id],
+      // It is loaded no further than the newer activity, and the page that goes on from there brings the route
+      'solana:native': [newer.id],
+      'solana:pump': [route.id],
+    });
+  });
+
+  it('keeps the later revision of the route over a patch built before it', () => {
+    const completed = makeRouteRow({ route: makeSwapRoute({ revision: 9, state: 'completed' }) });
+    const global = applyActivitiesPatch(hold([completed], {}), ACCOUNT_ID, {
+      upsert: [makeRouteRow({ toAmount: '20.1' })], removeIds: [],
+    });
+
+    expect(getActivities(global).byId[completed.id]).toMatchObject({
+      toAmount: '20.1', route: { revision: 9, state: 'completed' },
+    });
+  });
+
+  it('shows a settled hop again though the row that frees it knows less of its settlement', () => {
+    const settled = makeRouteHopRow({
+      status: 'completed', cex: undefined, cexLabel: undefined, toAmount: '0.41',
+      extra: { reconciliation: {
+        operationId: 'swap:102', sourceActionIds: ['102::backend-swap', 'leg'], hiddenSourceActionIds: ['leg'],
+        reason: 'ton-aggregated-swap',
+      } },
+    });
+    const global = applyActivitiesPatch(hold([settled], {}), ACCOUNT_ID, {
+      upsert: [{
+        ...settled, toAmount: '0.4', routeSwapId: undefined, shouldHide: undefined, extra: undefined,
+      }],
+      removeIds: [],
+    });
+
+    const activities = getActivities(global);
+    expect(activities.byId[settled.id]).toMatchObject({ toAmount: '0.41', status: 'completed' });
+    expect(activities.byId[settled.id].shouldHide).toBeUndefined();
+    expect(activities.idsMain).toEqual([settled.id]);
+  });
+
+  it('starts no history of a token of another chain, which would go on from the start of the route', () => {
+    const route = makeRouteRow();
+    const received = makeActivity('received', 'ton:native', ROUTE_STARTED_AT + 5);
+    const byTokenId = {
+      'ton:native': [received, route], 'solana:native': [route], 'solana:pump': [route],
+    };
+
+    const activities = getActivities(
+      addInitialActivities(buildGlobal(), ACCOUNT_ID, [received, route], byTokenId, 'ton', true),
+    );
+
+    expect(activities.idsByTokenId).toEqual({ 'ton:native': [received.id, route.id] });
+  });
+
+  it('keeps the hops of a stopped route shown when a page read before the stop comes after it', () => {
+    const route = makeRouteRow({ route: stopped });
+    const hop = makeRouteHopRow({ status: 'failed', routeSwapId: undefined, shouldHide: undefined });
+    const global = hold([hop, route], {});
+
+    const activities = getActivities(addPastActivities(
+      global, ACCOUNT_ID, undefined, [makeRouteHopRow({ status: 'failed' }), makeRouteRow()],
+    ));
+
+    expect(activities.byId[route.id]).toMatchObject({ route: { state: 'stopped' } });
+    expect(activities.byId[hop.id]).toMatchObject({ status: 'failed' });
+    expect(activities.byId[hop.id].shouldHide).toBeUndefined();
+    expect((activities.byId[hop.id] as ApiSwapActivity).routeSwapId).toBeUndefined();
+  });
+
+  it('still bounds the main history by a page that holds nothing but routes', () => {
+    const tonPage = [
+      makeRouteRow({ timestamp: 1_000 }), makeRouteRow({ id: '51::backend-swap', timestamp: 900 }),
+    ];
+    const solanaPage = [makeActivity('sol-new', 'solana:native', 950), makeActivity('sol-old', 'solana:native', 500)];
+
+    let global = addInitialActivities(buildGlobal(), ACCOUNT_ID, tonPage, {}, 'ton', true);
+    global = addInitialActivities(global, ACCOUNT_ID, solanaPage, {}, 'solana', true);
+
+    // What TON has between 900 and 500 is not loaded
+    expect(getActivities(global).idsMain).toEqual(['101::backend-swap', 'sol-new', '51::backend-swap']);
+  });
+
+  it('starts no history of its own two tokens from the page of another chain, which a later hop brought it to', () => {
+    const route = makeRouteRow();
+    const lastHop = makeRouteHopRow({ id: '103::backend-swap', from: 'solana:native', to: 'solana:pump' });
+    const received = makeActivity('received', 'solana:native', ROUTE_STARTED_AT + 5);
+    const byTokenId = {
+      'solana:native': [received, lastHop, route], 'solana:pump': [lastHop, route],
+      'ton:dust': [route], 'ton:native': [route],
+    };
+
+    const activities = getActivities(
+      addInitialActivities(buildGlobal(), ACCOUNT_ID, [received, lastHop, route], byTokenId, 'solana', true),
+    );
+
+    expect(Object.keys(activities.idsByTokenId!).sort()).toEqual(['solana:native', 'solana:pump']);
+  });
+
+  it('does not take the start of the route for how far a page of the main history reaches', () => {
+    // The page of TON holds a later hop, and brings the row of the route from long before it
+    const route = makeRouteRow({ timestamp: 100 });
+    const tonPage = [makeActivity('ton-new', 'ton:native', 1_000), makeActivity('ton-old', 'ton:native', 900), route];
+    const solanaPage = [makeActivity('sol-new', 'solana:native', 950), makeActivity('sol-old', 'solana:native', 500)];
+
+    let global = addInitialActivities(buildGlobal(), ACCOUNT_ID, tonPage, {}, 'ton', true);
+    global = addInitialActivities(global, ACCOUNT_ID, solanaPage, {}, 'solana', true);
+
+    // What TON has between 900 and 500 is not loaded, so nothing older than its page shows yet
+    expect(getActivities(global).idsMain).toEqual(['ton-new', 'sol-new', 'ton-old']);
+  });
+
+  describe('of a first swap given up for another', () => {
+    const givenUp = makeRouteRow({ id: '99::local', status: 'pendingTrusted', route: makeSwapRoute({ revision: 0 }) });
+    const taker = makeRouteRow({ id: '101::local', status: 'pendingTrusted', route: makeSwapRoute({ revision: 0 }) });
+
+    it.each([
+      ['has just been made', taker],
+      ['completed the route', makeRouteRow({ route: makeSwapRoute({ revision: 9, state: 'completed' }) })],
+    ])('leaves the history when the other %s', (_name, other) => {
+      const global = hold([other, givenUp], { 'ton:dust': [other.id, givenUp.id] });
+
+      const { byId, idsMain, idsByTokenId } = getActivities(settleLocalSwapRoutes(global, ACCOUNT_ID));
+
+      expect(idsMain).toEqual([other.id]);
+      expect(idsByTokenId).toEqual({ 'ton:dust': [other.id] });
+      expect(byId[givenUp.id]).toMatchObject({ isReplaced: true, shouldHide: true, route: undefined });
+    });
+
+    it('leaves the history of no other route', () => {
+      const other = makeRouteRow({ id: '101::local', route: makeSwapRoute({ operationId: 'route-2' }) });
+      const global = hold([other, givenUp], {});
+
+      expect(settleLocalSwapRoutes(global, ACCOUNT_ID)).toBe(global);
+    });
+  });
+
+  it('shows a hop that failed or that the chain alone tells was sent, once the route stopped', () => {
+    const makeHop = (id: string, hiddenSourceActionIds: string[]) => makeRouteHopRow({
+      id, status: 'completed', cex: undefined, extra: { reconciliation: {
+        operationId: `swap:${id}`, sourceActionIds: [id, ...hiddenSourceActionIds], hiddenSourceActionIds,
+        reason: 'local-intent',
+      } },
+    });
+    const sent = makeHop('102::local', ['trace:1']);
+    const unsent = makeHop('103::local', []);
+    const failed = { ...makeHop('104::local', []), status: 'failed' as const };
+    const global = hold([failed, unsent, sent, makeRouteRow({ route: stopped })], {});
+
+    // The operation may be gone by now, and the row of the first swap tells the stop as well
+    const { byId, idsMain } = getActivities(settleLocalSwapRoutes(global, ACCOUNT_ID));
+
+    expect(new Set(idsMain)).toEqual(new Set([failed.id, sent.id, '101::backend-swap']));
+    expect(byId[sent.id].shouldHide).toBeUndefined();
+    expect(byId[unsent.id].shouldHide).toBe(true);
+  });
+
+  describe('of a first swap that was never sent', () => {
+    const local = makeRouteRow({ id: '101::local', status: 'failed', route: makeSwapRoute({ revision: 0 }) });
+    const withOperation = (operation: Partial<ApiOperation>) => {
+      const global = hold([local], { 'ton:dust': [local.id], 'solana:pump': [local.id] });
+      global.byAccountId[ACCOUNT_ID].operations = [
+        { id: 'route-1', kind: 'swapRoute', state: 'running', ...operation } as ApiOperation,
+      ];
+      return getActivities(settleLocalSwapRoutes(global, ACCOUNT_ID));
+    };
+
+    it('ends with its operation, as no row of the backend comes to end it', () => {
+      for (const state of ['failed', 'cancelled', 'needsAttention'] as const) {
+        const { byId, idsByTokenId } = withOperation({ state });
+
+        expect(byId[local.id]).toMatchObject({ status: 'failed', route: { state: 'stopped' } });
+        expect(idsByTokenId).toEqual({ 'ton:dust': [local.id] });
+      }
+    });
+
+    it('goes on while the operation does, also with an outcome that is late', () => {
+      expect(withOperation({}).byId[local.id]).toBe(local);
+      expect(withOperation({ state: 'needsAttention', isOutcomePending: true }).byId[local.id]).toBe(local);
+    });
   });
 });

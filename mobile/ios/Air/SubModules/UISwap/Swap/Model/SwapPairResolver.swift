@@ -22,11 +22,13 @@ func isSwapPairInAccountScope(selling: ApiToken, buying: ApiToken, accountChains
     accountChains.contains(selling.chain) || accountChains.contains(buying.chain)
 }
 
+/// Only DEXes quote by the amount to buy: with them closed, the exchanges left open take the amount to sell alone.
 func resolveBuyAmountInputMode(
     swapType: SwapType,
-    sellingChain: ApiChain
+    sellingChain: ApiChain,
+    isDexRestricted: Bool = ConfigStore.shared.isRestricted(.dexSwap)
 ) -> SwapBuyAmountInputMode {
-    swapType.route == .dex && sellingChain.canSwapByBuyAmount
+    swapType.route == .dex && sellingChain.canSwapByBuyAmount && !isDexRestricted
         ? .enabled
         : .disabled
 }

@@ -158,53 +158,98 @@ export function isValidTransportFixture(fixture) {
 /**
  * Applies the fixtures of the transport to one socket of the app, as `relayTransportSocket` rewrites. The app names its
  * wallets when it subscribes, so a fixture with `address` acts on the accounts whose wallets match. A snapshot fixture
- * also holds back the pushes of what it replaced, which would undo it: the balances of its chains, the activities and
- * the NFTs of its chains. An event fixture with `shouldSendOnSubscribe` also sends its event right after each snapshot
- * of the account, for a push the backend sends only on a change, such as the pending activities. Each fixture counts in
- * `matched` the answers and events it set. `onSubscribe` hears each subscribe of the app that the backend answered with
- * a snapshot.
+ * also holds back the pushes of what it replaced, which would undo it: the activities, the NFTs of its chains and the
+ * balances of a chain it names all of. It replaces its part of the other balances in their pushes too. An event fixture
+ * with `shouldSendOnSubscribe` also sends its event right after each snapshot of the account, for a push the backend
+ * sends only on a change, such as the pending activities. Each fixture counts in `matched` the answers and events it set.
+ * `onSubscribe` hears each subscribe of the app that the backend answered with a snapshot.
  */
 export function createTransportFixtureRewriter(getFixtures, onSubscribe = () => undefined) {
   const requestsById = new Map();
-  const walletsByAccount = new Map();
+  const scopesByAccount = new Map();
   const heldPushesByAccount = new Map();
+  const balanceFixturesByAccount = new Map();
+  const shownBalances = new Set();
 
   const findFixtures = (predicate) => getFixtures().filter((fixture) => fixture.chain === 'transport' && predicate(fixture));
+  const getWallets = (accountId) => {
+    const scope = scopesByAccount.get(accountId);
+    return scope && (scope.wallets ?? []);
+  };
+  // The app gives the id of a removed account to the next one, so the address tells the wallets apart
+  const getBalancesKey = (accountId, chain) => {
+    const address = getWallets(accountId)?.find((wallet) => wallet.chain === chain)?.address;
+    return [accountId, chain, address].join(':');
+  };
   const isForWallets = (fixture, wallets = []) => fixture.address === undefined
     || wallets.some(({ address }) => new RegExp(fixture.address).test(address));
 
   function rewriteSnapshot(request, answer) {
-    const { accountId } = request.payload;
-    const fixtures = findFixtures((fixture) => fixture.subscribe && isForWallets(fixture, walletsByAccount.get(accountId)));
-    if (!answer?.ok || !answer.initData || !fixtures.length) return answer;
+    if (!answer?.ok || !answer.initData) return answer;
 
-    const initData = { ...answer.initData };
-    const held = heldPushesByAccount.get(accountId) ?? new Set();
+    const { accountId } = request.payload;
+    const rewritten = applySnapshotFixtures(accountId, answer);
+    for (const chain of Object.keys(rewritten.initData.balancesByChain ?? {})) {
+      shownBalances.add(getBalancesKey(accountId, chain));
+    }
+    return rewritten;
+  }
+
+  function applySnapshotFixtures(accountId, answer) {
+    // Until here the pushes still follow the snapshot before this one
+    heldPushesByAccount.delete(accountId);
+    balanceFixturesByAccount.delete(accountId);
+    const fixtures = findFixtures((fixture) => fixture.subscribe && isForWallets(fixture, getWallets(accountId)));
+    if (!fixtures.length) return answer;
+
+    const backend = answer.initData;
+    const initData = { ...backend };
+    const held = new Set();
+    const balanceFixtures = fixtures.filter(({ body }) => body.balancesByChain);
+    const shownFixtures = new Set();
     for (const fixture of fixtures) {
       for (const [key, value] of Object.entries(fixture.body)) {
-        // The fields keyed by chain take the fixture's chains over the backend's, and keep the others
-        const isByChain = key === 'balancesByChain' || key === 'nftsByChain';
-        initData[key] = key === 'balancesByChain' ? mergeBalances(initData[key], value) : isByChain
-          ? { ...initData[key], ...value }
-          : value;
-        if (isByChain) {
-          for (const chain of Object.keys(value)) held.add(`${key === 'balancesByChain' ? 'balances' : 'nfts'}:${chain}`);
-        }
+        if (key === 'balancesByChain') continue;
+
+        // The NFTs are keyed by chain: a fixture's chains replace the backend's, and the others stay
+        initData[key] = key === 'nftsByChain' ? { ...initData[key], ...value } : value;
+        if (key === 'nftsByChain') for (const chain of Object.keys(value)) held.add(`nfts:${chain}`);
         if (key === 'activities') held.add('activities');
+        shownFixtures.add(fixture);
       }
-      fixture.matched++;
     }
+    for (const chain of new Set(balanceFixtures.flatMap(({ body }) => Object.keys(body.balancesByChain)))) {
+      const chainFixtures = balanceFixtures.filter(({ body }) => body.balancesByChain[chain]);
+      const isWhole = areBalancesWhole(chain, chainFixtures);
+      if (isWhole) held.add(`balances:${chain}`);
+      // The app replaces the balances of a chain by those it gets, so a part of them alone would take back the rest
+      const backendAssets = backend.balancesByChain?.[chain];
+      if (!isWhole && !backendAssets && shownBalances.has(getBalancesKey(accountId, chain))) continue;
+
+      initData.balancesByChain = {
+        ...initData.balancesByChain,
+        [chain]: applyBalanceFixtures(chain, backendAssets, chainFixtures),
+      };
+      for (const fixture of chainFixtures) shownFixtures.add(fixture);
+    }
+    for (const fixture of shownFixtures) fixture.matched++;
     heldPushesByAccount.set(accountId, held);
-    // The chains a fixture answers are no longer the ones the backend failed to read, which the app would read again
-    const answered = [...held].map((push) => push.split(':')[1]).filter(Boolean);
-    if (initData.failedChains) initData.failedChains = initData.failedChains.filter((chain) => !answered.includes(chain));
+    balanceFixturesByAccount.set(accountId, balanceFixtures);
+
+    // The app reads a failed chain again, which it needs until every part of the chain is answered
+    const isAnswered = (chain) => Boolean(
+      (backend.balancesByChain?.[chain] || held.has(`balances:${chain}`))
+      && (!backend.failedActivityChains?.includes(chain) || held.has('activities'))
+      && (backend.nftsByChain?.[chain] || held.has(`nfts:${chain}`) || !scopesByAccount.get(accountId)?.isActive),
+    );
+    if (backend.failedChains) initData.failedChains = backend.failedChains.filter((chain) => !isAnswered(chain));
     if (held.has('activities')) delete initData.failedActivityChains;
     return { ...answer, initData };
   }
 
   function rewriteRpc(request, answer) {
     const { method, params } = request.payload ?? {};
-    const wallets = walletsByAccount.get(params?.accountId) ?? (params?.address ? [{ address: params.address }] : []);
+    const wallets = getWallets(params?.accountId) ?? (params?.address ? [{ address: params.address }] : []);
     const fixture = findFixtures((item) => (
       item.rpc === method && isForWallets(item, wallets)
       && (item.params === undefined || new RegExp(item.params).test(JSON.stringify(params ?? null)))
@@ -222,11 +267,23 @@ export function createTransportFixtureRewriter(getFixtures, onSubscribe = () => 
     const held = heldPushesByAccount.get(accountId);
     if (held?.has(name) || (payload?.chain && held?.has(`${name}:${payload.chain}`))) return undefined;
 
-    return applyEventFixtures(findEventFixtures(name, accountId), payload, accountId);
+    if (name !== 'balances' || !payload) {
+      return applyEventFixtures(findEventFixtures(name, accountId), payload, accountId);
+    }
+
+    const { chain } = payload;
+    const fixtures = (balanceFixturesByAccount.get(accountId) ?? []).filter(({ body }) => body.balancesByChain[chain]);
+    const push = applyBalanceFixtures(chain, payload, fixtures);
+    const event = applyEventFixtures(findEventFixtures(name, accountId), push, accountId);
+    if (event !== undefined) {
+      shownBalances.add(getBalancesKey(accountId, chain));
+      for (const fixture of fixtures) fixture.matched++;
+    }
+    return event;
   }
 
   function findEventFixtures(name, accountId) {
-    return findFixtures((item) => item.event === name && isForWallets(item, walletsByAccount.get(accountId)));
+    return findFixtures((item) => item.event === name && isForWallets(item, getWallets(accountId)));
   }
 
   /** The event the fixtures set, `undefined` to drop it: the latest whole one, and the patches after it on top */
@@ -265,8 +322,7 @@ export function createTransportFixtureRewriter(getFixtures, onSubscribe = () => 
       if (packet?.id !== undefined && (name === 'subscribe' || name === 'rpc')) {
         requestsById.set(packet.id, { name, payload });
         if (name === 'subscribe' && payload?.accountId) {
-          walletsByAccount.set(payload.accountId, payload.wallets ?? []);
-          heldPushesByAccount.delete(payload.accountId);
+          scopesByAccount.set(payload.accountId, payload);
         }
       }
       return [text];
@@ -314,29 +370,38 @@ function sliceHistory(history, { tokenId, toTimestamp, fromTimestamp, limit }) {
 }
 
 /**
- * The balances of a chain a fixture names replace the backend's as the chain fixtures did, the native coin and the
- * tokens apart: the native coin's when the fixture names it, as a fixture of the wallet's state did, and the tokens' when
- * it names any token, as a fixture of its jetton wallets did. What it names neither of stays as the backend gives it.
+ * The balances of a chain the fixtures name replace the backend's as the chain fixtures did, the native coin and the
+ * tokens apart: the native coin's when a fixture names it, as a fixture of the wallet's state did, and the tokens' when
+ * it names any token, as a fixture of its jetton wallets did. What none names stays as the backend gives it.
  */
-function mergeBalances(backendByChain = {}, fixtureByChain) {
-  const merged = { ...backendByChain };
-  for (const [chain, assets] of Object.entries(fixtureByChain)) {
-    const nativeId = `${chain}:native`;
-    const backend = backendByChain[chain] ?? {};
-    const { [nativeId]: backendNative, ...backendTokens } = backend.balances ?? {};
-    const namesTokens = Object.keys(assets.balances ?? {}).some((tokenId) => tokenId !== nativeId);
-    merged[chain] = {
-      ...backend,
+function applyBalanceFixtures(chain, backendAssets = {}, fixtures) {
+  const nativeId = `${chain}:native`;
+
+  return fixtures.reduce((assets, { body: { balancesByChain: { [chain]: fixtureAssets } } }) => {
+    const { [nativeId]: native, ...tokens } = assets.balances ?? {};
+    const namesTokens = getNamesTokens(chain, fixtureAssets);
+    return {
       ...assets,
+      ...fixtureAssets,
       balances: {
-        ...(backendNative !== undefined && { [nativeId]: backendNative }),
-        ...(!namesTokens && backendTokens),
-        ...assets.balances,
+        ...(native !== undefined && { [nativeId]: native }),
+        ...(!namesTokens && tokens),
+        ...fixtureAssets.balances,
       },
-      ...(!namesTokens && { tokens: { ...backend.tokens, ...assets.tokens } }),
+      ...(!namesTokens && { tokens: { ...assets.tokens, ...fixtureAssets.tokens } }),
     };
-  }
-  return merged;
+  }, backendAssets);
+}
+
+/** Whether the fixtures name both the native coin and the tokens of the chain, so nothing of the backend's stays */
+function areBalancesWhole(chain, fixtures) {
+  const assets = fixtures.map(({ body }) => body.balancesByChain[chain]);
+  return assets.some(({ balances = {} }) => `${chain}:native` in balances)
+    && assets.some((fixtureAssets) => getNamesTokens(chain, fixtureAssets));
+}
+
+function getNamesTokens(chain, { balances = {} }) {
+  return Object.keys(balances).some((tokenId) => tokenId !== `${chain}:native`);
 }
 
 /**

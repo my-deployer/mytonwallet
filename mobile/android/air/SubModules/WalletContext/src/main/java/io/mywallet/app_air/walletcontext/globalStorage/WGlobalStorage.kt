@@ -188,6 +188,8 @@ object WGlobalStorage {
     private const val ADDON_STATES = "addonStates"
     private const val ADDONS_MISSED = "addonsMissed"
     private const val PUSH_NOTIFICATIONS_TOKEN = "pushNotifications.userToken"
+    private const val PUSH_NOTIFICATIONS_RESET_PENDING = "pushNotifications.resetPending"
+    private const val PUSH_CONFIRMED_PERMISSION = "pushNotifications.confirmedPermission"
     private const val PUSH_NOTIFICATIONS_ENABLED_ACCOUNTS = "pushNotifications.enabledAccounts"
     private const val ORDERED_ACCOUNT_IDS = "settings.orderedAccountIds"
     private const val IS_SEASONAL_THEMING_DISABLED = "settings.isSeasonalThemingDisabled"
@@ -1345,17 +1347,33 @@ object WGlobalStorage {
     fun setPushNotificationsToken(userToken: String) = globalStorageProvider.set(
         mapOf(
             PUSH_NOTIFICATIONS_TOKEN to userToken,
+            PUSH_CONFIRMED_PERMISSION to null,
             "pushNotifications.platform" to "android"
         ),
         IGlobalStorageProvider.PERSIST_INSTANT
     )
 
-    var notificationOffersEnabled: Boolean
+    val notificationOffersEnabled: Boolean
         get() = globalStorageProvider.getBool("pushNotifications.offers") != false
+
+    val isNotificationResetPending: Boolean
+        get() = globalStorageProvider.getBool(PUSH_NOTIFICATIONS_RESET_PENDING) == true
+
+    fun setNotificationOffers(enabled: Boolean, isResetPending: Boolean) =
+        globalStorageProvider.set(
+            mapOf(
+                "pushNotifications.offers" to enabled,
+                PUSH_NOTIFICATIONS_RESET_PENDING to isResetPending
+            ),
+            IGlobalStorageProvider.PERSIST_INSTANT
+        )
+
+    var confirmedNotificationPermission: Boolean?
+        get() = globalStorageProvider.getBool(PUSH_CONFIRMED_PERMISSION)
         set(
             value
         ) = globalStorageProvider.set(
-            "pushNotifications.offers",
+            PUSH_CONFIRMED_PERMISSION,
             value,
             IGlobalStorageProvider.PERSIST_INSTANT
         )

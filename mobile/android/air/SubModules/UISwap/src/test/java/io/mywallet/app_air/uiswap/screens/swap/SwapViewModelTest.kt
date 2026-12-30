@@ -19,6 +19,7 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.MApiSwapDefaults
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
+import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateStartResponse
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
@@ -31,6 +32,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -47,14 +51,19 @@ class SwapViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val models = ViewModelStore()
     private val askedPairs = mutableListOf<Pair<String, String>>()
+    private val openings = mutableListOf<String>()
 
     /** What the backend refuses an estimate with, or null for a quote */
     private var refusal: String? = null
 
+    private var openingAnswer = CompletableDeferred(MApiSwapEstimateStartResponse())
+
     private var suggestPair: suspend () -> MApiSwapDefaults = { MApiSwapDefaults(TON, USDT) }
 
-    private val account = MAccount(
-        accountId = ACCOUNT_ID,
+    private val account = account(ACCOUNT_ID)
+
+    private fun account(accountId: String) = MAccount(
+        accountId = accountId,
         byChain = mapOf(
             MBlockchain.ton.name to MAccount.AccountChain(TON_ADDRESS),
             MBlockchain.tron.name to MAccount.AccountChain(TRON_ADDRESS)
@@ -102,6 +111,11 @@ class SwapViewModelTest {
                     WalletCore.DemoAnswer(quote(request))
                 }
 
+                is ApiMethod.Swap.StartSwapEstimate -> {
+                    openings += method.arguments
+                    WalletCore.DemoAnswer(openingAnswer.await())
+                }
+
                 is ApiMethod.Swap.ResolveSwapDefaults -> WalletCore.DemoAnswer(suggestPair())
 
                 is ApiMethod.Swap.SwapRouteEstimate -> throw refused(method, "Pair not found")
@@ -116,8 +130,10 @@ class SwapViewModelTest {
         models.clear()
         dispatcher.scheduler.runCurrent()
         WalletCore.demoResponder = previousResponder
+        BalanceStore.removeBalances(ACCOUNT_ID)
         TokenStore.setSwapAssets(null)
         AccountStore.activeAccount = previousAccount
+        AccountStore.updateActiveAccount(previousAccount?.accountId)
         Dispatchers.resetMain()
         languageField.set(null, previousLanguage)
         storageField.set(WGlobalStorage, previousStorage)
@@ -287,6 +303,112 @@ class SwapViewModelTest {
         }
     }
 
+    @Test
+    fun `an opening before every chain has reported its balances leaves the pair out`() {
+        BalanceStore.removeBalances(ACCOUNT_ID)
+        storeBalances(mapOf(TON.tokenId to BigInteger.TEN))
+        val model = model()
+
+        model.onScreenShown()
+        setBalances(ton = 1, trx = 0)
+        model.onScreenShown()
+        pass(seconds = 20)
+
+        assertEquals(listOf("[{}]"), openings)
+    }
+
+    @Test
+    fun `an opening after the load ended carries the pair, even if a chain stayed silent`() {
+        BalanceStore.removeBalances(ACCOUNT_ID)
+        storeBalances(mapOf(TON.tokenId to BigInteger.TEN))
+        endBalancesUpdate()
+        val model = model()
+
+        model.onScreenShown()
+        pass(seconds = 1)
+
+        assertEquals(TON.tokenId to USDT.tokenId, openedPair())
+    }
+
+    @Test
+    fun `an opening after a load that found no used chain carries the pair`() {
+        BalanceStore.removeBalances(ACCOUNT_ID)
+        endBalancesUpdate()
+        val model = model()
+
+        model.onScreenShown()
+        pass(seconds = 1)
+
+        assertEquals(TON.tokenId to USDT.tokenId, openedPair())
+    }
+
+    @Test
+    fun `a load cut short by a switch to another wallet does not count as ended`() {
+        BalanceStore.removeBalances(ACCOUNT_ID)
+        storeBalances(mapOf(TON.tokenId to BigInteger.TEN))
+        WalletCore.nextAccountId = "another"
+        endBalancesUpdate()
+        WalletCore.nextAccountId = null
+        val model = model()
+
+        model.onScreenShown()
+        pass(seconds = 1)
+
+        assertEquals(listOf("[{}]"), openings)
+    }
+
+    @Test
+    fun `an opening with loaded balances carries the pair, even at a zero balance`() {
+        setBalances(ton = 0, trx = 0)
+        val model = model(USDT, TON)
+
+        model.onScreenShown()
+        pass(seconds = 1)
+
+        assertEquals(USDT.tokenId to TON.tokenId, openedPair())
+    }
+
+    @Test
+    fun `an opening closed before the pair is suggested still carries a pair`() {
+        suggestPair = { awaitCancellation() }
+        val model = model(tokenToSend = null, tokenToReceive = null)
+
+        model.onScreenShown()
+        pass(seconds = 1)
+        models.clear()
+        pass(seconds = 20)
+
+        assertEquals(TON.tokenId to USDT.tokenId, openedPair())
+    }
+
+    @Test
+    fun `a refused pair stays refused on another wallet, whichever comes first`() {
+        for (isRefusedFirst in listOf(true, false)) {
+            AccountStore.activeAccount = account
+            openingAnswer = CompletableDeferred()
+            val refusal = MApiSwapEstimateStartResponse(isAvailable = false)
+            val model = model()
+
+            model.onScreenShown()
+            pass(seconds = 1)
+            if (isRefusedFirst) openingAnswer.complete(refusal)
+            pass(seconds = 1)
+            AccountStore.activeAccount = account("1-mainnet")
+            model.onWalletEvent(WalletEvent.AccountChanged(fromHome = false))
+            pass(seconds = 1)
+            openingAnswer.complete(refusal)
+            pass(seconds = 1)
+
+            val button = runBlocking { model.uiStatusFlow.first() }.button
+            assertEquals("refused first: $isRefusedFirst", "Unsupported Pair", button.title)
+            models.clear()
+        }
+    }
+
+    private fun openedPair() = JSONArray(openings.single()).getJSONObject(0).let {
+        it.getString("from") to it.getString("to")
+    }
+
     private fun model(
         tokenToSend: MApiSwapAsset? = TON,
         tokenToReceive: MApiSwapAsset? = USDT,
@@ -308,16 +430,26 @@ class SwapViewModelTest {
         dispatcher.scheduler.runCurrent()
     }
 
-    private fun setBalances(ton: Long, trx: Long) {
+    private fun setBalances(ton: Long, trx: Long) = storeBalances(
+        mapOf(
+            TON.tokenId to BigInteger.valueOf(ton * 1_000_000_000),
+            MBlockchain.tron.nativeTokenId to BigInteger.valueOf(trx * 1_000_000)
+        )
+    )
+
+    /** Returns once the store has handled the signal, which shares its queue with the balances of any account */
+    private fun endBalancesUpdate() {
+        AccountStore.updateActiveAccount(ACCOUNT_ID)
+        BalanceStore.onBalancesUpdateEnded(ACCOUNT_ID)
+        val handled = CountDownLatch(1)
+        BalanceStore.setBalances("queue-end", emptyMap(), chain = null) { handled.countDown() }
+        assertTrue(handled.await(5, TimeUnit.SECONDS))
+        BalanceStore.removeBalances("queue-end")
+    }
+
+    private fun storeBalances(balances: Map<String, BigInteger>) {
         val stored = CountDownLatch(1)
-        BalanceStore.setBalances(
-            ACCOUNT_ID,
-            mapOf(
-                TON.tokenId to BigInteger.valueOf(ton * 1_000_000_000),
-                MBlockchain.tron.nativeTokenId to BigInteger.valueOf(trx * 1_000_000)
-            ),
-            chain = null
-        ) { stored.countDown() }
+        BalanceStore.setBalances(ACCOUNT_ID, balances, chain = null) { stored.countDown() }
         assertTrue(stored.await(5, TimeUnit.SECONDS))
     }
 

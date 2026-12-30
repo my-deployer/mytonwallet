@@ -66,6 +66,13 @@ addActionHandler('changeTransferToken', (global, actions, { tokenId, withResetAm
     });
   }
 
+  // A domain may have a different address in each chain, so the next check resolves it anew
+  if (currentTokenId && getChainByTokenId(currentTokenId) !== getChainByTokenId(tokenId)) {
+    global = updateCurrentTransfer(global, {
+      resolvedAddress: undefined, domainAddressChain: undefined, toAddressName: undefined,
+    });
+  }
+
   setGlobal(updateCurrentTransfer(global, {
     tokenId,
     explainedFee: undefined,

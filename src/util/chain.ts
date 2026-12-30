@@ -1,4 +1,5 @@
 import type { ApiChain, ApiDerivationSpec, ApiNetwork, ApiToken, ApiTokenWithPrice, UTXOChain } from '../api/types';
+import type { DomainService } from './dns';
 
 import {
   ARBITRUM,
@@ -98,8 +99,8 @@ export interface ChainConfig {
   zerionNativeAssetId?: string;
   /** `blockchain` of the chain in NEAR Intents 1Click token list; a chain without it cannot fund a 1Click deposit */
   nearIntentsBlockchain?: string;
-  /** Whether the chain supports domain names that resolve to regular addresses */
-  isDnsSupported: boolean;
+  /** The naming service whose domains resolve to addresses of the chain. Unset if the chain has no domains. */
+  domainService?: DomainService;
   /** Whether My Wallet supports purchasing crypto in that blockchain with a bank card in Russia */
   canBuyWithCardInRussia: boolean;
   /** Whether the chain is supported by the on-ramp widget (Moonpay outside RU, Avanchange in RU) */
@@ -303,7 +304,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     title: 'TON',
     nearIntentsBlockchain: 'ton',
     isImportDiscoveryRequired: true,
-    isDnsSupported: true,
+    domainService: 'tonDns',
     canBuyWithCardInRussia: true,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -422,7 +423,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   tron: {
     title: 'TRON',
     nearIntentsBlockchain: 'tron',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -478,7 +478,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   solana: {
     title: 'Solana',
     nearIntentsBlockchain: 'sol',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -567,7 +566,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'eth',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -647,7 +646,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'base',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -718,7 +717,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'bsc',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -785,7 +784,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'pol',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -855,7 +854,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'arb',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     onRampTokenIds: [ARBITRUM_USDC_MAINNET.tokenId],
@@ -930,7 +929,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'op',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: false,
@@ -1002,7 +1001,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'monad',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: false,
     isOffRampSupported: false,
@@ -1072,7 +1071,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'avax',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -1139,7 +1138,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     title: 'Hyperliquid',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: false,
@@ -1210,7 +1209,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nearIntentsBlockchain: 'hood',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: false,
@@ -1273,7 +1272,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     title: 'Arc',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
-    isDnsSupported: false,
+    domainService: 'ens',
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: false,
@@ -1337,7 +1336,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   bitcoin: {
     title: 'Bitcoin',
     nearIntentsBlockchain: 'btc',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -1387,7 +1385,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   litecoin: {
     title: 'Litecoin',
     nearIntentsBlockchain: 'ltc',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -1438,7 +1435,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     title: 'Bitcoin Cash',
     nearIntentsBlockchain: 'bch',
     addressFormat: 'bitcoin',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -1489,7 +1485,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   dogecoin: {
     title: 'Dogecoin',
     nearIntentsBlockchain: 'doge',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
     isOffRampSupported: true,
@@ -1539,7 +1534,6 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   zcash: {
     title: 'Zcash',
     nearIntentsBlockchain: 'zec',
-    isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: false,
     isOffRampSupported: false,

@@ -20,8 +20,9 @@ import { createPose } from '../glass/pose';
 import { giveWay, mapInSlices } from '../glass/slices';
 import { createSnowcap, createStarSnow } from '../glass/snowcap';
 import { createEvenTint, SURFACES, TINTS } from '../glass/surfaces';
+import { inWorkshop } from '../glass/workshop';
 import { addFireworks, SPARKS } from './fireworks';
-import { createHanger } from './hanger';
+import { createHanger, makeHangerParts } from './hanger';
 
 /** How far above the screen everything on a string drops in from */
 const DROP_MARGIN = 60;
@@ -154,6 +155,16 @@ const DIGIT_LINES: Vec2[][] = [
 /** The only digit whose line closes on itself */
 const LOOPED_DIGIT = 0;
 
+const makeParts = inWorkshop('cover', async (year: string) => ({
+  digits: await mapInSlices(Array.from(year), (digit, index) => createDigit(Number(digit), index)),
+  hanger: await makeHangerParts(),
+  ball: createBall(),
+  ballSnow: await createBallSnow(),
+  star: createStar(),
+  starSnow: createStarSnow(STAR_SNOW),
+  bulb: createRevolution(smoothCurve(BULB_PROFILE, 5), { segments: 32 }),
+}));
+
 /**
  * The year in thick enamel digits with a little snow on them, which float in the air, two over two, with strings of
  * lights, small baubles and fireworks behind them and a large title below. `year` has four digits.
@@ -161,16 +172,11 @@ const LOOPED_DIGIT = 0;
 export async function createCoverArtwork(
   typesetter: GlassTypesetter, { year, title }: { year: string; title: string },
 ): Promise<GlassArtwork> {
-  const digits = await mapInSlices(Array.from(year), (digit, index) => createDigit(Number(digit), index));
-  const hanger = await createHanger();
-  const ball = createBall();
-  const ballSnow = await createBallSnow();
-  const star = createStar();
-  await giveWay();
-  const starSnow = createStarSnow(STAR_SNOW);
-  const bulb = createRevolution(smoothCurve(BULB_PROFILE, 5), { segments: 32 });
-  await giveWay();
   const titleLines = typesetter.setLargeText(title, TITLE_WIDTH);
+  const {
+    digits, ball, ballSnow, star, starSnow, bulb, hanger: hangerParts,
+  } = await makeParts(year);
+  const hanger = createHanger(hangerParts);
 
   /** A string of lamps from edge to edge of the screen, which light up one after another */
   function addGarland(frame: GlassFrame, index: number, moment: GlassMoment, { maxX, maxY }: ScreenArea) {

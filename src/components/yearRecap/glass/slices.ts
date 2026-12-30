@@ -1,7 +1,7 @@
 import { clamp } from './math';
 
-/** In milliseconds, so short that the browser still draws every frame of the page on the screen */
-const SLICE_DURATION = 5;
+/** In milliseconds, so short that the browser still draws every frame of the page on the screen. A worker has none. */
+const SLICE_DURATION = typeof window === 'undefined' ? 50 : 5;
 /** Where the frames themselves take longer, a slice takes as long as they do up to this, or the work would hardly go on */
 const LONGEST_SLICE_DURATION = 50;
 

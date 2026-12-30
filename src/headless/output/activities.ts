@@ -11,6 +11,7 @@ import { Big } from '../../lib/big.js';
 import { getIsTxIdLocal, parseTxId } from '../../util/activities';
 import { getChainConfig } from '../../util/chain';
 import { getIsTransactionWithPoisoning } from '../../util/poisoningHash';
+import { getSwapDisplay } from '../../util/swap/route';
 import { getChainByTokenId } from '../../util/tokens';
 import { safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
 import { toIsoTime } from './serialize';
@@ -88,14 +89,16 @@ function formatTransaction(activity: ApiTransactionActivity, context: ActivityCo
 }
 
 function formatSwap(activity: ApiSwapActivity, context: ActivityContext) {
+  const { from, fromAmount, to, toAmount, status } = getSwapDisplay(activity);
+
   return {
     id: activity.id,
     kind: 'swap' as const,
     chain: getChainByTokenId(activity.from),
     timestamp: toIsoTime(activity.timestamp),
-    status: activity.status,
-    from: describeSwapSide(activity.from, activity.fromAmount, context),
-    to: describeSwapSide(activity.to, activity.toAmount, context),
+    status,
+    from: describeSwapSide(from, fromAmount, context),
+    to: describeSwapSide(to, toAmount, context),
     txHashes: activity.hashes,
   };
 }

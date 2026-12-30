@@ -1,8 +1,9 @@
-import type { ApiTokenWithPrice } from '../../api/types';
+import type { ApiSwapActivity, ApiTokenWithPrice } from '../../api/types';
 
-import { TON_USDT_MAINNET } from '../../config';
+import { BURN_ADDRESS, TON_USDT_MAINNET } from '../../config';
+import { makeRouteHopRow, makeRouteRow, makeSwapRoute } from '../../../tests/helpers/swapRouteFixtures';
 import { makeMockTransactionActivity } from '../../../tests/mocks';
-import { getIsTinyOrScamTransaction } from '.';
+import { filterActivityIds, getIsTinyOrScamTransaction } from '.';
 
 // Six decimals and a price of exactly 1 make the cost of a sub-cent transfer easy to express.
 const USDT: ApiTokenWithPrice = { ...TON_USDT_MAINNET, percentChange24h: 0 };
@@ -42,6 +43,36 @@ describe('getIsTinyOrScamTransaction', () => {
     expect(getIsTinyOrScamTransaction(activity, USDT)).toBe(true);
   });
 
+  it('hides a sub-cent burn with no recipient, which a delegate of the token can make without the user', () => {
+    const activity = makeMockTransactionActivity({
+      isIncoming: false,
+      amount: -SUB_CENT_AMOUNT,
+      type: 'burn',
+      toAddress: '',
+    });
+    expect(getIsTinyOrScamTransaction(activity, USDT)).toBe(true);
+  });
+
+  it('keeps a sub-cent send to the burn address, because the user authored it', () => {
+    const activity = makeMockTransactionActivity({
+      isIncoming: false,
+      amount: -SUB_CENT_AMOUNT,
+      type: 'burn',
+      toAddress: BURN_ADDRESS,
+    });
+    expect(getIsTinyOrScamTransaction(activity, USDT)).toBe(false);
+  });
+
+  it('keeps a burn with no recipient above the threshold', () => {
+    const activity = makeMockTransactionActivity({
+      isIncoming: false,
+      amount: -NORMAL_AMOUNT,
+      type: 'burn',
+      toAddress: '',
+    });
+    expect(getIsTinyOrScamTransaction(activity, USDT)).toBe(false);
+  });
+
   it('keeps a sub-cent transfer of an unknown token', () => {
     const activity = makeMockTransactionActivity({ isIncoming: true, amount: SUB_CENT_AMOUNT });
     expect(getIsTinyOrScamTransaction(activity, undefined)).toBe(false);
@@ -54,5 +85,23 @@ describe('getIsTinyOrScamTransaction', () => {
       metadata: { isScam: true },
     });
     expect(getIsTinyOrScamTransaction(activity, USDT)).toBe(true);
+  });
+});
+
+describe('filterActivityIds', () => {
+  it('lists a swap route for every token it passes through, and its hops nowhere, until it stops', () => {
+    const tokenIds = ['ton:dust', 'ton:native', 'solana:native', 'solana:pump'];
+    const list = (rows: ApiSwapActivity[]) => {
+      const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+      return tokenIds.map((tokenId) => filterActivityIds(Object.keys(byId), byId, tokenId, {}));
+    };
+    const route = makeRouteRow();
+    const hop = makeRouteHopRow();
+
+    expect(list([hop, route])).toEqual([[route.id], [route.id], [route.id], [route.id]]);
+    expect(list([
+      { ...hop, routeSwapId: undefined, shouldHide: undefined },
+      { ...route, route: makeSwapRoute({ state: 'stopped' }) },
+    ])).toEqual([[route.id], [hop.id, route.id], [hop.id], []]);
   });
 });

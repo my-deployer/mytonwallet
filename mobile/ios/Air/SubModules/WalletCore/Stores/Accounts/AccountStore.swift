@@ -15,6 +15,7 @@ import GRDB
 import Dependencies
 import Perception
 import WalletCoreTypes
+import WReachability
 
 private let log = Log("AccountStore")
 private let NOTIFICATIONS_RESET_TIMEOUT: Duration = .seconds(3)
@@ -67,6 +68,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     /// backend applies them in order, and reads the token, the selection and the wallets when it runs.
     private let _notificationsUpdate: UnfairLock<Task<Void, Never>?> = .init(initialState: nil)
     @MainActor private var notificationRevision = 0
+    @MainActor private var clearingReachability: Reachability?
     private let sdkActivationRelay = SdkActivationRelay { accountId in
         try await _AccountStore.sendActivation(accountId)
     }
@@ -708,6 +710,52 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         return SubWalletActivationResult(account: account, isNew: addedNewAccount)
     }
 
+    #if HOME_FRAME_PROBE
+    @MainActor public func loadViewFixture() async {
+        struct ViewWallet: Decodable {
+            let name: String
+            let addressByChain: [String: String]
+            let accentColorIndex: Int?
+
+            func matches(_ account: MAccount) -> Bool {
+                guard account.type == .view, account.network == .mainnet, account.title == name,
+                      !addressByChain.isEmpty, account.byChain.count == addressByChain.count else { return false }
+                return addressByChain.allSatisfy { key, address in
+                    guard let chain = ApiChain(rawValue: key), let stored = account.byChain[key] else { return false }
+                    return chain.makeAddressMatcher(address)(stored.address)
+                }
+            }
+        }
+        let url = URL.documentsDirectory.appendingPathComponent("views.json")
+        let standard = Bundle.main.bundleIdentifier == "org.mytonwallet.qa.uiperformance"
+        guard standard || (Bundle.main.bundleIdentifier == "org.mytonwallet.qa.switchbench" && accountsById.isEmpty),
+              let data = try? Data(contentsOf: url),
+              let wallets = try? JSONDecoder().decode([ViewWallet].self, from: data), wallets.count == 4 else { return }
+        do {
+            if accountsById.isEmpty {
+                var ids: [String] = []
+                for wallet in wallets {
+                    let account = try await importViewWallet(network: .mainnet, addressByChain: wallet.addressByChain)
+                    ids.append(account.id)
+                    try await updateAccountTitle(accountId: account.id, newTitle: wallet.name)
+                }
+                reorderAccounts(newOrderHint: .init(ids))
+            }
+            // A repeat run may resume an interrupted swipe. Never mix fixtures or reset another wallet.
+            let accounts = orderedAccounts
+            guard accounts.count == wallets.count, accountsById.count == wallets.count,
+                  zip(accounts, wallets).allSatisfy({ $1.matches($0) }) else { return }
+            for (account, wallet) in zip(accounts, wallets) {
+                AccountSettingsStore.liveValue.for(accountId: account.id).setAccentColorIndex(index: wallet.accentColorIndex, for: nil)
+            }
+            _ = try await activateAccount(accountId: accounts[0].id)
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            print("Fixture setup failed")
+        }
+    }
+    #endif
+
     public func importViewWallet(network: ApiNetwork, addressByChain: [String: String]) async throws -> MAccount {
         if addressByChain.isEmpty { throw DisplayError(text: lang("No matching chains")) }
 
@@ -1144,21 +1192,21 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         sdkActivationRelay.cancel()
         let resetNewsNotifications = AgentNewsNotificationSettings.shared.reset()
         try await Api.resetAccounts(notifications: notificationsRemovalContext)
-        // The timeout below stops waiting, not this task: its bridge call retains the old SDK page until HTTP settles.
-        let clearNotifications = Task {
+        await AuthSupportImpl.clearAllAuth()
+        accountId = nil
+        accountsById = [:]
+        notificationRevision += 1
+        var info = notificationSettings
+        info.removeAllAccounts()
+        AppStorageHelper.pushNotifications = info
+        // The previous request may still carry consent. Send the reset after it, including with no selected wallets.
+        let clearNotifications = enqueueNotificationsUpdate { [self] in
             do {
                 try await Api.waitForResetNotifications()
             } catch {
                 log.error("Failed to complete reset notifications: \(error, .public)")
             }
-        }
-        await AuthSupportImpl.clearAllAuth()
-        accountId = nil
-        accountsById = [:]
-        notificationRevision += 1
-        if var info = AppStorageHelper.pushNotifications {
-            info.removeAllAccounts()
-            AppStorageHelper.pushNotifications = info
+            await replaceNotificationSubscriptions()
         }
         orderedAccountIds = []
         walletVersionsData = nil
@@ -1535,6 +1583,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     @MainActor public func setMarketingNotificationsEnabled(_ enabled: Bool) {
         var info = notificationSettings
         info.isMarketingEnabled = enabled
+        if !enabled, info.userToken != nil { info.isClearingPending = true }
         saveAndSyncNotifications(info)
     }
 
@@ -1554,12 +1603,12 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
 
     @MainActor private func removeNotificationAccount(_ accountId: String) {
-        guard var info = AppStorageHelper.pushNotifications else { return }
-        let wasEnabled = info.enabledAccounts.contains(accountId)
-        info.removeAccount(accountId)
-        if wasEnabled {
-            // The SDK unsubscribes the removed addresses. Restore any shared with a remaining wallet.
-            info.isClearingPending = true
+        let current = notificationSettings
+        var info = current
+        info.removeAccount(accountId, accountsById: accountsById)
+
+        guard info != current else { return }
+        if info.isClearingPending == true {
             saveAndSyncNotifications(info)
         } else {
             AppStorageHelper.pushNotifications = info
@@ -1582,7 +1631,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     public func retryPendingNotifications() {
         guard let info = AppStorageHelper.pushNotifications else { return }
         if info.isSupportSyncPending == true { sendSupportPushToken() }
-        if info.isSyncPending == true || info.isClearingPending == true {
+        if info.userToken != nil || info.hasPendingWalletSync {
             enqueueNotificationsUpdate { [self] in
                 await replaceNotificationSubscriptions()
             }
@@ -1591,13 +1640,25 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
 
     @MainActor private func replaceNotificationSubscriptions(previousToken: String? = nil) async {
         let isPermitted = await isPushNotificationPermissionGranted()
-        guard let info = AppStorageHelper.pushNotifications,
-              info.isSyncPending == true || info.isClearingPending == true,
-              isPermitted || info.isClearingPending == true else { return }
+        guard var info = AppStorageHelper.pushNotifications, info.needsSync(isPermitted: isPermitted) else { return }
         guard let userToken = info.userToken else {
             await registerForPushNotificationsIfPermitted()
             return
         }
+
+        // A permission change may reach the server even when its reply is lost.
+        if !info.hasPendingWalletSync {
+            info.isSyncPending = true
+            AppStorageHelper.pushNotifications = info
+        }
+
+        if info.isClearingPending == true, clearingReachability == nil {
+            let monitor = Reachability()
+            clearingReachability = monitor
+            monitor.whenReachable = { [weak self] _ in self?.retryPendingNotifications() }
+            monitor.startNotifier()
+        }
+
         let accounts = isPermitted ? info.enabledAccounts.compactMap { accountsById[$0] } : []
         let revision = notificationRevision
         let ids = accounts.map(\.id)
@@ -1608,6 +1669,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         )
         props.preferencesByAccountId = info.preferences(for: ids)
         props.isMarketingEnabled = info.isMarketingEnabled ?? true
+        props.permissionStatus = isPermitted ? "granted" : "denied"
 
         do {
             if let previousToken, previousToken != userToken {
@@ -1618,13 +1680,9 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
                 ))
             }
             let result = try await Api.subscribeNotifications(props: props)
-            guard revision == notificationRevision, result.ok, result.arePreferencesApplied == true,
-                  var latest = AppStorageHelper.pushNotifications else { return }
-            if isPermitted {
-                latest.enabledAccounts = ids.filter(result.accountIds.contains)
-            }
-            latest.isClearingPending = nil
-            if isPermitted || latest.enabledAccounts.isEmpty { latest.isSyncPending = nil }
+            guard revision == notificationRevision, var latest = AppStorageHelper.pushNotifications,
+                  latest.applyReceipt(result, accountIds: ids, isPermitted: isPermitted) else { return }
+            clearingReachability = nil
             AppStorageHelper.pushNotifications = latest
             WalletCoreData.notify(event: .notificationAccountsChanged)
         } catch {

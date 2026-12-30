@@ -13,24 +13,39 @@ struct TokenChartActivityMarkTests {
 
     @Test func marksSwapsTransfersAndStakingOfTheToken() throws {
         let activities = [
-            try swap(id: "buy", time: 150, from: Self.otherTokenId, to: Self.tokenId),
-            try swap(id: "sell", time: 250, from: Self.tokenId, to: Self.otherTokenId),
+            try swap(id: "buy", time: 100, from: Self.otherTokenId, to: Self.tokenId),
+            try swap(id: "sell", time: 200, from: Self.tokenId, to: Self.otherTokenId),
             try transaction(id: "received", time: 200, amount: "5", isIncoming: true),
             try transaction(id: "sent", time: 300, amount: "-5", isIncoming: false),
-            try transaction(id: "stake", time: 120, amount: "-5", isIncoming: false, type: "stake"),
-            try transaction(id: "unstake", time: 180, amount: "5", isIncoming: true, type: "unstake"),
+            try transaction(id: "stake", time: 100, amount: "-5", isIncoming: false, type: "stake"),
+            try transaction(id: "unstake", time: 300, amount: "5", isIncoming: true, type: "unstake"),
         ]
 
         let marks = TokenChartActivityMark.marks(history: history, activities: activities, tokenId: Self.tokenId)
 
         #expect(marks == [
-            .init(id: "buy", timestamp: 150, value: 15, kind: .swap, isIncoming: true),
-            .init(id: "sell", timestamp: 250, value: 30, kind: .swap, isIncoming: false),
-            .init(id: "received", timestamp: 200, value: 20, kind: .transfer, isIncoming: true),
-            .init(id: "sent", timestamp: 300, value: 40, kind: .transfer, isIncoming: false),
-            .init(id: "stake", timestamp: 120, value: 12, kind: .staking, isIncoming: false),
-            .init(id: "unstake", timestamp: 180, value: 18, kind: .staking, isIncoming: true),
+            .init(id: "buy", timestamp: 100, value: 10, isIncoming: true),
+            .init(id: "sell", timestamp: 200, value: 20, isIncoming: false),
+            .init(id: "received", timestamp: 200, value: 20, isIncoming: true),
+            .init(id: "sent", timestamp: 300, value: 40, isIncoming: false),
+            .init(id: "stake", timestamp: 100, value: 10, isIncoming: false),
+            .init(id: "unstake", timestamp: 300, value: 40, isIncoming: true),
         ])
+    }
+
+    /// The curve from (1000, 10) to (2000, 20) has its controls at (1200, 12) and (1600, 14), so its middle is at
+    /// (1425, 13.5), below the straight line; the one to (3000, 40) has them at (2400, 26) and (2800, 36)
+    @Test func putsAMarkBetweenTwoPointsOnTheCurveTheChartDraws() throws {
+        let activities = [
+            try transaction(id: "first-half", time: 1425, amount: "5", isIncoming: true),
+            try transaction(id: "second-half", time: 2575, amount: "5", isIncoming: true),
+        ]
+
+        let marks = TokenChartActivityMark.marks(history: [[1000, 10], [2000, 20], [3000, 40]], activities: activities,
+                                                 tokenId: Self.tokenId)
+
+        #expect(marks.count == 2)
+        #expect(zip(marks.map(\.value), [13.5, 30.75]).allSatisfy { abs($0 - $1) < 0.001 })
     }
 
     @Test func leavesOutWhatTheChartDoesNotMark() throws {

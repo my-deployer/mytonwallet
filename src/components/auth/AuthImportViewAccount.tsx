@@ -7,7 +7,7 @@ import type { ApiImportAddressByChain } from '../../api/types';
 
 import renderText from '../../global/helpers/renderText';
 import buildClassName from '../../util/buildClassName';
-import { getChainConfig, getSupportedChains } from '../../util/chain';
+import { getSupportedChains } from '../../util/chain';
 import { stopEvent } from '../../util/domEvents';
 import getTestId from '../../util/getTestId';
 import isEmptyObject from '../../util/isEmptyObject';
@@ -70,10 +70,11 @@ function AuthImportViewAccount({
     const addressByChain: ApiImportAddressByChain = {};
 
     for (let address of addresses) {
+      if (isTonsiteAddress(address)) {
+        address = getHostnameFromUrl(address);
+      }
+
       for (const chain of getSupportedChains()) {
-        if (getChainConfig(chain).isDnsSupported && isTonsiteAddress(address)) {
-          address = getHostnameFromUrl(address);
-        }
         if (isValidAddressOrDomain(address, chain)) {
           addressByChain[chain] = address;
           // Continuing the loop, because addresses can be valid in multiple chains, for example in Ethereum blockchain

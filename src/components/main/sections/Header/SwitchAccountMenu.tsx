@@ -8,6 +8,7 @@ import type { Layout } from '../../../../hooks/useMenuPosition';
 import { AccountSelectorState } from '../../../../global/types';
 
 import {
+  selectAccountPerpsEquity,
   selectCurrentAccountId,
   selectNetworkAccounts,
   selectOrderedAccounts,
@@ -43,6 +44,7 @@ interface StateProps {
   byAccountId: GlobalState['byAccountId'];
   tokenInfo: GlobalState['tokenInfo'];
   stakingDefault: ApiStakingState;
+  currentAccountPerpsEquity?: string;
   currencyRates: ApiCurrencyRates;
   baseCurrency: ApiBaseCurrency;
   areTokensWithNoCostHidden?: boolean;
@@ -67,6 +69,7 @@ function SwitchAccountMenu({
   byAccountId,
   tokenInfo,
   stakingDefault,
+  currentAccountPerpsEquity,
   currencyRates,
   baseCurrency,
   areTokensWithNoCostHidden,
@@ -109,6 +112,8 @@ function SwitchAccountMenu({
     baseCurrency,
     currencyRates,
     stakingDefault,
+    currentAccountId,
+    currentAccountPerpsEquity,
   });
 
   const handleManageWalletsClick = useLastCallback(() => {
@@ -219,14 +224,16 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
       isSensitiveDataHidden,
     },
   } = global;
+  const currentAccountId = selectCurrentAccountId(global)!;
 
   return {
-    currentAccountId: selectCurrentAccountId(global)!,
+    currentAccountId,
     orderedAccounts: selectOrderedAccounts(global),
     networkAccounts: selectNetworkAccounts(global),
     byAccountId,
     tokenInfo,
     stakingDefault,
+    currentAccountPerpsEquity: selectAccountPerpsEquity(global, currentAccountId),
     currencyRates,
     baseCurrency,
     areTokensWithNoCostHidden,

@@ -13,12 +13,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import vm from 'node:vm';
 
 import { getAddonBuildConfigs } from './addonBuildConfigs.mjs';
 import { getDefaultUpstreams, getPassTonPolicy, startBroadcastGuard } from './broadcastGuard.mjs';
 
 const CHAINS = ['ton', 'tron', 'solana', 'evm', 'utxo', 'backend'];
-const CLIENT_FEATURES = ['ledgerChains', 'mobileStoreLinks'];
+const CLIENT_FEATURES = ['dappShortcuts', 'ledgerChains', 'mobileStoreLinks'];
 const TON_WALLET = Address.parse('0:' + '11'.repeat(32));
 const TON_RECIPIENT = Address.parse('0:' + '22'.repeat(32));
 const TON_JETTON_WALLET = Address.parse('0:' + '33'.repeat(32));
@@ -51,6 +52,7 @@ const UNGUARDED_ADDRESSES = {
   IPFS_GATEWAY_BASE_URL: 'the media an NFT\'s record links to, which a fixture of the record sets',
   SSE_BRIDGE_URL: 'TON Connect\'s bridge, an event stream the guard does not proxy',
   TON_CONNECT_ANALYTICS_URL: 'events the app reports',
+  ENS_GATEWAY_URL: 'the gateway the app reads the records of offchain ENS names from',
   WALLET_CONNECT_BRIDGE_PATTERNS: 'patterns of the CSP',
   MYWALLET_STATIC_BASE_URL: 'the app\'s static files',
   MYWALLET_CARD_IMAGES_HOST_URL: 'the pictures of the cards',
@@ -126,8 +128,61 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
 
     const navigation = await page(new URLSearchParams({ href: 'mtw://swap', open: 'navigation' }));
     assert.match(navigation, /<button id="link" type="button" onclick="location.href = this.dataset.href" data-href="mtw:\/\/swap">/);
-    assert.doesNotMatch(navigation, /<script>/);
+    assert.doesNotMatch(navigation, /postMessage/);
+    assert.match(navigation, /<title>Link page<\/title>/);
+
+    const titled = await page(new URLSearchParams({ href, title: 'Second <page>' }));
+    assert.match(titled, /<title>Second &#60;page&#62;<\/title>/);
   });
+
+  for (const pagePath of ['/', '/dapp-page', '/link-page', '/link-page?open=navigation']) {
+    it(`shows the page of ${pagePath} only after its first frame`, async () => {
+      const { body, frames } = await runPage(pagePath, 'iPhone');
+
+      assert.equal(body.hidden, true);
+      frames.shift()();
+      assert.equal(body.hidden, true);
+      frames.shift()();
+      assert.equal(body.hidden, false);
+    });
+
+    it(`keeps changing a text of the page of ${pagePath} on Android only`, async () => {
+      const { elements, intervals } = await runPage(pagePath, 'Linux; Android 15');
+      const texts = [];
+
+      for (let i = 0; i < 3; i++) {
+        intervals.forEach((callback) => callback());
+        texts.push(elements.tick.textContent);
+      }
+
+      assert.deepEqual(texts, ['.', '', '.']);
+      assert.deepEqual((await runPage(pagePath, 'iPhone')).intervals, []);
+    });
+  }
+
+  // Runs the scripts of a page in a document that has only the elements the page itself names
+  async function runPage(pagePath, userAgent) {
+    const page = await fetch(`http://127.0.0.1:${guard.controlPort}${pagePath}`).then((r) => r.text());
+    const frames = [];
+    const intervals = [];
+    const elements = Object.fromEntries(Array.from(page.matchAll(/ id="(\w+)"/g), ([, id]) => (
+      [id, { textContent: '', addEventListener: () => {} }]
+    )));
+    const body = { hidden: page.includes('<body hidden>') };
+    const window = {};
+    window.parent = window;
+    const context = vm.createContext({
+      window,
+      navigator: { userAgent },
+      document: { body, getElementById: (id) => elements[id] },
+      requestAnimationFrame: (callback) => frames.push(callback),
+      setInterval: (callback) => intervals.push(callback),
+    });
+
+    for (const [, script] of page.matchAll(/<script>([^]*?)<\/script>/g)) vm.runInContext(script, context);
+
+    return { body, elements, frames, intervals };
+  }
 
   it('serves a page whose frames call the wallet and reload', async () => {
     const page = (path) => fetch(`http://127.0.0.1:${guard.controlPort}${path}`).then((r) => r.text());
@@ -147,8 +202,8 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     const query = new URLSearchParams({ to: 'EQaddress</script>', amount: '1000000000' });
     const page = await fetch(`http://127.0.0.1:${guard.controlPort}/dapp-page?${query}`).then((r) => r.text());
 
-    const script = page.slice(page.indexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
-    assert.doesNotMatch(script, /<\/script>/);
+    // Up to where a browser ends the script, so a `</script>` left in the request would cut it
+    const [script] = page.slice(page.indexOf('<script>')).split('</script>');
     const request = script.match(/const request = (.*);/)[1];
     assert.deepEqual(JSON.parse(request), {
       messages: [{ address: 'EQaddress</script>', amount: '1000000000' }],
@@ -432,6 +487,7 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
       statuses.push((await fetch(`http://127.0.0.1:${ports.backend}${target}`, { method: 'POST', body: '{}' })).status);
     }
     const read = await postJson(ports.backend, '/swap/estimate', { from: 'TON' });
+    await postJson(ports.backend, '/swap/estimate/start', { from: 'TON' });
     await postJson(ports.backend, '/swap/route/estimate', { from: 'TON' });
     await postJson(ports.backend, '/assets?langCode=en', { assets: ['TON'] });
     await postJson(ports.backend, '/perps/enrichActivities', { chain: 'hyperliquid', ids: [] });
@@ -445,7 +501,8 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.deepEqual(
       upstreamRequests.map((request) => request.path),
       [
-        '/swap/estimate', '/swap/route/estimate', '/assets?langCode=en', '/perps/enrichActivities', '/hyperliquid/info',
+        '/swap/estimate', '/swap/estimate/start', '/swap/route/estimate', '/assets?langCode=en',
+        '/perps/enrichActivities', '/hyperliquid/info',
         '/v2/perps/position/estimate', '/diesel/evm/status',
       ],
     );
@@ -1009,6 +1066,14 @@ describe('broadcastGuard fixtures', () => {
     assert.deepEqual((await getBroadcasts()).map(({ details }) => details.path), [
       '/year-recap/2026/claim', '/year-recap/2026',
     ]);
+  });
+
+  it('refuses a report of a wallet without a record', async () => {
+    const response = await fetch(`http://127.0.0.1:${ports.backend}/analytics/wallet-events`, { method: 'POST', body: '{}' });
+
+    assert.equal(response.status, 503);
+    assert.equal(upstreamRequests.length, 0);
+    assert.deepEqual(await getBroadcasts(), []);
   });
 
   it('does not let a fixture answer a send to a chain host', async () => {
@@ -1777,7 +1842,7 @@ describe('broadcastGuard backend writes refused', () => {
 
     const statuses = [];
     for (const target of ['/attribution/claim', '/notifications/subscribe', '/notifications/news-digest/subscribe',
-      '/nfts/report']) {
+      '/nfts/report', '/swap/estimate/start']) {
       statuses.push((await fetch(`http://127.0.0.1:${port}${target}`, { method: 'POST', body: '{}' })).status);
     }
     const read = await postJson(port, '/swap/estimate', { from: 'TON' });
@@ -1785,7 +1850,7 @@ describe('broadcastGuard backend writes refused', () => {
     await guard.close();
     await new Promise((resolve) => upstream.close(resolve));
 
-    assert.deepEqual(statuses, [503, 503, 503, 503]);
+    assert.deepEqual(statuses, [503, 503, 503, 503, 503]);
     assert.deepEqual(read, { echo: { from: 'TON' } });
     assert.deepEqual(upstreamRequests.map((request) => request.path), ['/swap/estimate']);
     // A case that checks nothing was sent before signing reads every broadcast

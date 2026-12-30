@@ -138,8 +138,8 @@ class ReceiveVC private constructor(
     private val isViewOnlyAccount = AccountStore.activeAccount?.isViewOnly == true
 
     /** The chain menu, which the tabs open, offers these chains, so the tabs show for a single chain too */
-    private val hasAddableLedgerChains =
-        AccountStore.activeAccount?.let { addableLedgerChains(it).isNotEmpty() } == true
+    private val hasAddableLedgerChains: Boolean
+        get() = AccountStore.activeAccount?.let { addableLedgerChains(it).isNotEmpty() } == true
 
     /** The chain added from Ledger, which the screen shows once the account has its wallet */
     private var pendingAddedChain: MBlockchain? = null
@@ -457,7 +457,8 @@ class ReceiveVC private constructor(
             qrSegmentView,
             LayoutParams(MATCH_PARENT, qrHeight)
         )
-        if (qrSegmentView.items.size == 1 && !hasAddableLedgerChains) {
+        if (qrSegmentView.items.size == 1) {
+            titleLabel.isGone = hasAddableLedgerChains
             v.addView(
                 titleLabel,
                 LayoutParams(WRAP_CONTENT, WNavigationBar.DEFAULT_HEIGHT.dp)
@@ -863,11 +864,17 @@ class ReceiveVC private constructor(
             is WalletEvent.AccountChangedInApp,
             is WalletEvent.AccountRemoved,
             WalletEvent.AccountsReset,
-            WalletEvent.ConfigReceived,
             WalletEvent.AccountConfigReceived,
             WalletEvent.AppBackground -> {
                 qrSegmentView.finishPageTransition()
                 networkMenu?.dismiss()
+            }
+
+            WalletEvent.ConfigReceived -> {
+                qrSegmentView.finishPageTransition()
+                networkMenu?.dismiss()
+                qrSegmentView.showSingleItemTabs = hasAddableLedgerChains
+                titleLabel.isGone = hasAddableLedgerChains
             }
 
             is WalletEvent.ByChainUpdated -> {

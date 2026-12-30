@@ -147,6 +147,8 @@
 		59F127110000000000000002 /* CompactFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59F127110000000000000001 /* CompactFonts.swift */; };
 		59F127110000000000000003 /* CompactFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59F127110000000000000001 /* CompactFonts.swift */; };
 		D95850000000000000000001 /* TokenSpotlightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D95850000000000000000002 /* TokenSpotlightTests.swift */; };
+		A58254000000000000000001 /* AccountSwitchPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A58254000000000000000002 /* AccountSwitchPerformanceTests.swift */; };
+		A58254000000000000000011 /* UIPerformanceTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A58254000000000000000012 /* UIPerformanceTestCase.swift */; };
 		D006E685B4A2D34E0E1D6EE6 /* ActionsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588AD2212E83D44600588415 /* ActionsWidget.swift */; };
 		0E6383BD56F9E292F88610EA /* CompactFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59F127110000000000000001 /* CompactFonts.swift */; };
 		5DBA241E517CBD32E35666CF /* AirWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 582009F32E822DDD0010E2B5 /* AirWidgetBundle.swift */; };
@@ -396,7 +398,10 @@
 		};
 		59F127110000000000000001 /* CompactFonts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CompactFonts.swift; path = ../Air/SubModules/UIComponents/Utils/CompactFonts.swift; sourceTree = SOURCE_ROOT; };
 		D95850000000000000000002 /* TokenSpotlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenSpotlightTests.swift; sourceTree = "<group>"; };
+		A58254000000000000000002 /* AccountSwitchPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSwitchPerformanceTests.swift; sourceTree = "<group>"; };
+		A58254000000000000000012 /* UIPerformanceTestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIPerformanceTestCase.swift; sourceTree = "<group>"; };
 		D95850000000000000000003 /* AppIntentsSearchTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppIntentsSearchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A58254000000000000000003 /* UIPerformanceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UIPerformanceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3A23B953F860A34F51B53A53 /* AirWidgetExtension_Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AirWidgetExtension_Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5663045062B6137CBCEAAD3C /* AirWidgetExtension_Preview.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AirWidgetExtension_Preview.entitlements; sourceTree = "<group>"; };
 		0D4AE6D87BFC4883C67A2CE8 /* MyWalletNotificationServiceExtension_Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyWalletNotificationServiceExtension_Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -542,6 +547,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D95850000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A58254000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		46308AF8DED5604DDAA6F16F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -618,6 +624,7 @@
 			isa = PBXGroup;
 			children = (
 				D95850000000000000000004 /* AppIntentsSearchTests */,
+				A58254000000000000000004 /* UIPerformanceTests */,
 				B9C000000000000000000008 /* KeychainIntegrationTests */,
 				B9C000000000000000000015 /* KeychainTestHost */,
 				504EC3061FED79650016851F /* App */,
@@ -636,6 +643,7 @@
 			isa = PBXGroup;
 			children = (
 				D95850000000000000000003 /* AppIntentsSearchTests.xctest */,
+				A58254000000000000000003 /* UIPerformanceTests.xctest */,
 				B9C000000000000000000007 /* KeychainIntegrationTests.xctest */,
 				B9C000000000000000000014 /* KeychainTestHost.app */,
 				504EC3041FED79650016851F /* MyWallet.app */,
@@ -766,6 +774,7 @@
 			isa = PBXGroup; children = (B9C000000000000000000013 /* main.swift */,); path = ../Tests/KeychainTestHost; sourceTree = "<group>";
 		};
 		D95850000000000000000004 /* AppIntentsSearchTests */ = {isa = PBXGroup; children = (D95850000000000000000002 /* TokenSpotlightTests.swift */,); path = ../Tests/AppIntentsSearchTests; sourceTree = "<group>"; };
+		A58254000000000000000004 /* UIPerformanceTests */ = {isa = PBXGroup; children = (A58254000000000000000012 /* UIPerformanceTestCase.swift */, A58254000000000000000002 /* AccountSwitchPerformanceTests.swift */,); path = ../Tests/UIPerformanceTests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -1025,6 +1034,17 @@
 			productReference = D95850000000000000000003 /* AppIntentsSearchTests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A58254000000000000000009 /* UIPerformanceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5825400000000000000000A /* Build configuration list for UIPerformanceTests */;
+			buildPhases = (A58254000000000000000005 /* Sources */, A58254000000000000000006 /* Frameworks */,);
+			buildRules = ();
+			dependencies = ();
+			name = UIPerformanceTests;
+			productName = UIPerformanceTests;
+			productReference = A58254000000000000000003 /* UIPerformanceTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		B3F13F86E58E7B7A7DE70286 /* AirWidgetExtension_Preview */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8F6914FFA8CE939F11A2C6BF /* Build configuration list for PBXNativeTarget "AirWidgetExtension_Preview" */;
@@ -1135,6 +1155,7 @@
 			projectRoot = "";
 			targets = (
 				D95850000000000000000009 /* AppIntentsSearchTests */,
+				A58254000000000000000009 /* UIPerformanceTests */,
 				B9C000000000000000000017 /* KeychainTestHost */,
 				B9C00000000000000000000B /* KeychainIntegrationTests */,
 				504EC3031FED79650016851F /* MyWallet */,
@@ -1393,6 +1414,7 @@
 			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B9C000000000000000000012 /* main.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0;
 		};
 		D95850000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D95850000000000000000001 /* TokenSpotlightTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		A58254000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A58254000000000000000011 /* UIPerformanceTestCase.swift in Sources */, A58254000000000000000001 /* AccountSwitchPerformanceTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 		53682FB25E65F03CAEA71468 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1814,7 +1836,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
+				AIR_ONLY_INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
+				INFOPLIST_FILE = "$(AIR_ONLY_INFOPLIST_FILE)";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1826,7 +1849,8 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.app;
+				AIR_ONLY_BUNDLE_ID = org.mytonwallet.app;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIR_ONLY_BUNDLE_ID)";
 				PRODUCT_NAME = "My Wallet_AirOnly";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG AIR_ONLY";
@@ -1845,7 +1869,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
+				AIR_ONLY_INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
+				INFOPLIST_FILE = "$(AIR_ONLY_INFOPLIST_FILE)";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1857,7 +1882,8 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.app;
+				AIR_ONLY_BUNDLE_ID = org.mytonwallet.app;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIR_ONLY_BUNDLE_ID)";
 				PRODUCT_NAME = "My Wallet_AirOnly";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "AIR_ONLY";
@@ -2300,6 +2326,22 @@
 			};
 			name = Debug;
 		};
+		A5825400000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = Y54Z4K69Z9;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.UIPerformanceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
 		D9585000000000000000000C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2314,6 +2356,22 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = MyWallet_AirOnly;
+			};
+			name = Release;
+		};
+		A5825400000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = Y54Z4K69Z9;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.UIPerformanceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
 			};
 			name = Release;
 		};
@@ -2586,6 +2644,7 @@
 			defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;
 		};
 		D9585000000000000000000A /* Build configuration list for AppIntentsSearchTests */ = {isa = XCConfigurationList; buildConfigurations = (D9585000000000000000000B /* Debug */, D9585000000000000000000C /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A5825400000000000000000A /* Build configuration list for UIPerformanceTests */ = {isa = XCConfigurationList; buildConfigurations = (A5825400000000000000000B /* Debug */, A5825400000000000000000C /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		8F6914FFA8CE939F11A2C6BF /* Build configuration list for PBXNativeTarget "AirWidgetExtension_Preview" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

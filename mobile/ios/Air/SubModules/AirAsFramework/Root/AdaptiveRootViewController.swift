@@ -42,6 +42,7 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
     override var childForStatusBarStyle: UIViewController? { activeContentViewController }
     let searchController = RootSearchToolbarController()
     private var activeLayout: RootContainerLayout?
+    private var isWaitingForNavigationTransition = false
 
     var visibleContentProviderViewController: UIViewController {
         activeContentViewController ?? self
@@ -97,7 +98,25 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
         guard width > 0 || traitCollection.horizontalSizeClass != .unspecified else { return }
 
         let layout = RootContainerLayout.preferred(for: traitCollection, fallbackWidth: width)
-        guard layout != activeLayout else {
+        guard layout != activeLayout, !isWaitingForNavigationTransition else { return }
+
+        // A push or pop exposes its tentative stack until UIKit finishes or cancels it
+        let split = activeContentViewController as? SplitRootViewController
+        if let coordinator = (activeContentViewController as? WNavigationController)?.stackTransitionCoordinator
+            ?? split?.stackTransitionCoordinator {
+            // UIKit would collapse the secondary stack onto the sidebar while it is still navigating
+            if let split {
+                if #available(iOS 17.0, *) {
+                    split.traitOverrides.horizontalSizeClass = .regular
+                } else {
+                    setOverrideTraitCollection(UITraitCollection(horizontalSizeClass: .regular), forChild: split)
+                }
+            }
+            isWaitingForNavigationTransition = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.isWaitingForNavigationTransition = false
+                self?.viewIfLoaded?.setNeedsLayout()
+            }
+            if !isWaitingForNavigationTransition { view.setNeedsLayout() }
             return
         }
 
@@ -197,6 +216,15 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
         AppActions.showToast(message: L10n.updateAppName(appName: APP_NAME), duration: nil) {
             UIApplication.shared.open(URL(string: APP_INSTALL_URL)!)
         }
+    }
+}
+
+extension WNavigationController {
+    var stackTransitionCoordinator: (any UIViewControllerTransitionCoordinator)? {
+        // During a resize, the coordinator can belong to a parent container
+        guard let coordinator = transitionCoordinator, coordinator.isAnimated,
+              coordinator.viewController(forKey: .to)?.navigationController === self else { return nil }
+        return coordinator
     }
 }
 

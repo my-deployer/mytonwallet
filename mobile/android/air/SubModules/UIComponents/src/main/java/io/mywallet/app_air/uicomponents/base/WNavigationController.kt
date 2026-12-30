@@ -281,6 +281,15 @@ open class WNavigationController(
             return (window.systemBars?.bottom ?: 0) + max(0, imeBottom - gapBelowWindow)
         }
 
+    /**
+     * Bottom inset for a screen's action button. Above the keyboard in a short window, such as a phone in landscape,
+     * the button would cover the focused field, so there it stays under the keyboard.
+     */
+    fun actionButtonInsetBottom(keyboardInset: Int = imeInsetBottom): Int {
+        val systemBarsBottom = getSystemBars().bottom
+        return if (isShortWindow) systemBarsBottom else max(systemBarsBottom, keyboardInset)
+    }
+
     fun insetsUpdated() {
         viewControllers.lastOrNull()?.apply {
             if (isViewConfigured) insetsUpdated()

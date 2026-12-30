@@ -72,8 +72,15 @@ describe('parseAddressQuery', () => {
       .toEqual({ text: NON_BOUNCEABLE, textByChain: { ton: NON_BOUNCEABLE } });
     expect(parseAddressQuery('wolf.t.me', 'mainnet'))
       .toEqual({ text: 'wolf.t.me', domain: 'wolf.t.me', textByChain: { ton: 'wolf.t.me' } });
+    expect(parseAddressQuery('vitalik', 'mainnet')).toBeUndefined();
     expect(parseAddressQuery('toncoin', 'mainnet')).toBeUndefined();
     expect(parseAddressQuery('https://wolf.t.me', 'mainnet')).toBeUndefined();
+  });
+
+  it('looks up an ENS domain on Ethereum alone, and an EVM address on every EVM chain', () => {
+    expect(parseAddressQuery('Vitalik.ETH', 'mainnet'))
+      .toEqual({ text: 'Vitalik.ETH', domain: 'vitalik.eth', textByChain: { ethereum: 'vitalik.eth' } });
+    expect(Object.keys(parseAddressQuery(EVM_ADDRESS, 'mainnet')!.textByChain)).toEqual(EVM_CHAINS);
   });
 
   it('ignores the letter case of a domain and keeps the one of an address', () => {

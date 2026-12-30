@@ -36,6 +36,29 @@ public struct GlobalPushNotifications: Equatable, Hashable, Codable, Sendable {
     public var areSupportRepliesEnabled: Bool?
     public var isSyncPending: Bool?
     public var isSupportSyncPending: Bool?
+    private var wasPermissionGrantedAtLastSync: Bool?
+
+    var hasPendingWalletSync: Bool {
+        isSyncPending == true || isClearingPending == true
+    }
+
+    func needsSync(isPermitted: Bool) -> Bool {
+        hasPendingWalletSync || (userToken != nil && wasPermissionGrantedAtLastSync != isPermitted)
+    }
+
+    mutating func applyReceipt(_ result: ApiSubscribeNotificationsResult, accountIds: [String], isPermitted: Bool) -> Bool {
+        guard result.ok, result.arePreferencesApplied == true else { return false }
+
+        // A permission denial sends an empty list but keeps the user's wallet selection for re-enabling.
+        if isPermitted {
+            enabledAccounts = accountIds.filter(result.accountIds.contains)
+        }
+
+        wasPermissionGrantedAtLastSync = isPermitted
+        isClearingPending = nil
+        isSyncPending = nil
+        return true
+    }
 
     public func isEnabled(_ category: WalletNotificationCategory, for accountId: String) -> Bool {
         preferencesByAccountId?[accountId]?[category.rawValue] ?? true
@@ -71,8 +94,19 @@ public struct GlobalPushNotifications: Equatable, Hashable, Codable, Sendable {
         enabledAccounts = accountIds
     }
 
-    mutating func removeAccount(_ accountId: String) {
-        enabledAccounts.removeAll { $0 == accountId }
+    mutating func removeAccount(_ accountId: String, accountsById: [String: MAccount]) {
+        if accountsById[accountId]?.isTemporaryView == false,
+           !accountsById.values.contains(where: { $0.id != accountId && !$0.isTemporaryView }) {
+            removeAllAccounts()
+            return
+        }
+
+        // The SDK unsubscribes the removed addresses. Restore any shared with a remaining wallet.
+        if enabledAccounts.contains(accountId) {
+            isClearingPending = true
+            enabledAccounts.removeAll { $0 == accountId }
+        }
+
         pausedAccounts?.removeAll { $0 == accountId }
         preferencesByAccountId?[accountId] = nil
     }
@@ -81,6 +115,7 @@ public struct GlobalPushNotifications: Equatable, Hashable, Codable, Sendable {
         enabledAccounts = []
         pausedAccounts = nil
         preferencesByAccountId = nil
+        isMarketingEnabled = false
         isClearingPending = userToken != nil
         isSyncPending = nil
     }

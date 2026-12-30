@@ -214,8 +214,8 @@ function PrivacyDust({
     resizeObserver.observe(target);
     target.addEventListener('transitionend', handleTransitionEnd);
 
-    const intersectionObserver = new IntersectionObserver(([entry]) => {
-      isVisible = entry.isIntersecting;
+    const intersectionObserver = new IntersectionObserver((entries) => {
+      isVisible = entries[entries.length - 1].isIntersecting;
       start();
     });
     intersectionObserver.observe(root);

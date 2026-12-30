@@ -7,6 +7,7 @@ import type {
 } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
+import { getActivityTokenIds } from '../../../util/activities';
 import { getChainConfig } from '../../../util/chain';
 import { focusAwareDelay } from '../../../util/focusAwareDelay';
 import { compact } from '../../../util/iteratees';
@@ -310,11 +311,10 @@ async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate, s
         byTokenId[tx.tokenId] = [...(byTokenId[tx.tokenId] || []), tx];
         result[tx.tokenId] = byTokenId[tx.tokenId][0].timestamp;
       } else if (tx.kind === 'swap') {
-        byTokenId[tx.from] = [...(byTokenId[tx.from] || []), tx];
-        byTokenId[tx.to] = [...(byTokenId[tx.to] || []), tx];
-
-        result[tx.from] = byTokenId[tx.from][0].timestamp;
-        result[tx.to] = byTokenId[tx.to][0].timestamp;
+        for (const tokenId of getActivityTokenIds(tx)) {
+          byTokenId[tokenId] = [...(byTokenId[tokenId] || []), tx];
+          result[tokenId] = byTokenId[tokenId][0].timestamp;
+        }
       }
     }
 

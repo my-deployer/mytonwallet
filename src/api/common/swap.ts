@@ -1,10 +1,11 @@
 import type {
   ApiAccountAny, ApiActivity, ApiChain, ApiPerpsEnrichActivitiesResult, ApiSwapActivity, ApiSwapHistoryItem,
+  ApiSwapRouteSummary,
 } from '../types';
 import type { PerpsDepositSource } from './activities/swapReconciler';
 import { TOKEN_ADDRESS_FORMAT_BY_CHAIN } from '../types/misc';
 
-import { SWAP_API_VERSION, TONCOIN } from '../../config';
+import { IS_AIR_APP, SWAP_API_VERSION, TONCOIN } from '../../config';
 import { throwIfAborted } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
 import { buildBackendSwapId, getActivityTokenIds, parseTxId } from '../../util/activities';
@@ -13,6 +14,7 @@ import { omitUndefined, unique } from '../../util/iteratees';
 import legacyTokenIds from '../../util/legacyTokenIds.json';
 import { logDebugError } from '../../util/logs';
 import { getRelayableCexDepositHash } from '../../util/swap/cexDepositFee';
+import { getIsPassedByRoute } from '../../util/swap/route';
 import { buildTokenId, parseTokenId } from '../../util/tokenId';
 import { getChainByTokenId } from '../../util/tokens';
 import { labelPerpsDepositActivities, projectSwapActivities } from './activities/swapReconciler';
@@ -23,6 +25,9 @@ import { isPerpsSwapFunding, PERPS_CCTP_DEPOSIT_CHAIN } from './perps';
 import { getTokenByAddress, getTokenById } from './tokens';
 
 type SwapHistoryAddressByChain = Partial<Record<ApiChain, string>>;
+
+// A provider's refusal of a build whose new quote fell under the minimum asked, as Jupiter, Uniswap and Omniston word it
+export const PRICE_MOVED_BUILD_ERROR = /quote moved below the requested minimum output$/;
 
 const BACKEND_DEX_CHAINS = new Set<ApiChain>([
   'ton',
@@ -38,6 +43,9 @@ const BACKEND_DEX_CHAINS = new Set<ApiChain>([
   'robinhood',
   'arc',
 ]);
+
+/** iOS and Android do not know a route yet, and show every hop as the separate swap it is */
+export const ARE_SWAP_ROUTES_SHOWN = !IS_AIR_APP;
 
 export function getSwapHistoryAddressByChain(account: Pick<ApiAccountAny, 'byChain'>) {
   return getOrderedAccountChains(account.byChain).reduce((result, chain) => {
@@ -101,17 +109,51 @@ export async function swapGetHistoryItem(
 export function swapItemToActivity(swap: ApiSwapHistoryItem, chain?: ApiChain): ApiSwapActivity {
   const from = getSwapItemTokenId(swap.from, chain);
 
-  return {
+  return dropUnknownSwapRoute({
     ...swap,
     id: buildBackendSwapId(swap.id),
     kind: 'swap',
     from,
     to: getSwapItemTokenId(swap.to, chain),
     shouldLoadDetails: !swap.cex || Boolean(getRelayableCexDepositHash({ ...swap, from })),
-    // The swap kept for a Futures deposit, or one another swap of a route took over, never shows, also where a platform
-    // stores it without the SDK's projection
-    ...((swap.perpsDeposit || swap.isReplaced) && { shouldHide: true }),
+    ...(swap.route && { route: convertRouteTokenIds(swap.route) }),
+    // The swap kept for a Futures deposit, one another swap of a route took over, or a hop of a route that shows on
+    // another row never shows, also where a platform stores it without the SDK's projection
+    ...((swap.perpsDeposit || swap.isReplaced || swap.routeSwapId) && { shouldHide: true }),
+  });
+}
+
+function convertRouteTokenIds(route: ApiSwapRouteSummary): ApiSwapRouteSummary {
+  return {
+    ...route,
+    hops: route.hops.map((hop) => ({ ...hop, from: getSwapItemTokenId(hop.from), to: getSwapItemTokenId(hop.to) })),
   };
+}
+
+/** Leaves a row as the plain swap it would be without its route, for an app that does not know routes */
+export function dropUnknownSwapRoute<T extends ApiActivity>(activity: T): T {
+  if (ARE_SWAP_ROUTES_SHOWN || activity.kind !== 'swap' || !(activity.route || activity.routeSwapId)) return activity;
+
+  const isHiddenAnyway = activity.isReplaced
+    || activity.extra?.reconciliation?.reason === 'ton-partial-failure-deaggregated';
+
+  return {
+    ...activity,
+    route: undefined,
+    routeSwapId: undefined,
+    ...(activity.routeSwapId && !isHiddenAnyway && { shouldHide: undefined }),
+  };
+}
+
+/**
+ * Whether only the route tells that the swap of the row was sent: its hash never came, so the row by itself is an unsent
+ * quote. An app that does not know routes is not given such a row, not even hidden: it would hide the chain's own action
+ * too, which the local row of the swap knows the hash of.
+ */
+export function getIsSentByRouteAlone(
+  { route, cex, status, msgHash, hashes }: Pick<ApiSwapHistoryItem, 'route' | 'cex' | 'status' | 'msgHash' | 'hashes'>,
+) {
+  return Boolean(route) && !cex && !msgHash && !hashes.length && status !== 'completed' && status !== 'failed';
 }
 
 export function getSwapItemTokenId(asset: string, legacyChain?: ApiChain) {
@@ -264,6 +306,14 @@ export async function swapReplaceActivities(
       ? { fromTimestamp: now, toTimestamp: now }
       : { fromTimestamp: fromTime, toTimestamp: toTime };
 
+    const hasDexSwaps = canHaveBackendDexSwap(tokenId, activities);
+    // The DEX swaps of the other chains show as the chain tells them, except the hops of a route, which takes any chain
+    const dexFilter = hasDexSwaps
+      ? { asset: tokenId ? getBackendDexHistoryAssetFilter(tokenId) : undefined, isCex: false }
+      : ARE_SWAP_ROUTES_SHOWN
+        ? { asset: tokenId ? getSwapHistoryTokenFilter(tokenId) : undefined }
+        : undefined;
+
     const [cexRows, dexRows] = await Promise.all([
       // A Futures deposit is paid in any token, so the swap kept for it is asked for past the token gate
       Object.keys(addressByChain).length && (hasBackendSwap || canHaveCexSwap(tokenId, activities))
@@ -274,19 +324,16 @@ export async function swapReplaceActivities(
           isCex: true,
         }, signal)
         : [],
-      tonAddress && canHaveBackendDexSwap(tokenId, activities)
-        ? swapGetHistory(tonAddress, {
-          ...timeFilter,
-          asset: tokenId ? getBackendDexHistoryAssetFilter(tokenId) : undefined,
-          hashes,
-          isCex: false,
-        }, signal)
+      tonAddress && dexFilter
+        ? swapGetHistory(tonAddress, { ...timeFilter, ...dexFilter, hashes }, signal)
         : [],
     ]);
 
+    const routeRowIds = getRouteRowIds(dexRows);
     const rowsById = new Map([
       ...cexRows,
-      ...dexRows.filter((swap) => !swap.cex),
+      // A hop brings the row that shows its route along, which may be an exchange's
+      ...dexRows.filter((swap) => (hasDexSwaps && !swap.cex) || routeRowIds.has(swap.id)),
     ].map((swap) => [swap.id, swap]));
 
     if (isLive && tonAddress) {
@@ -304,8 +351,11 @@ export async function swapReplaceActivities(
       }));
     }
 
-    const swapRows = [...rowsById.values()].map((swap) => swapItemToActivity(swap));
-    const projected = rowsById.size
+    const swapRows = [...rowsById.values()].flatMap((swap) => {
+      const row = swapItemToActivity(swap);
+      return !ARE_SWAP_ROUTES_SHOWN && getIsReadForRouteAlone(swap, row, tokenId) ? [] : [row];
+    });
+    const projected = swapRows.length
       ? projectSwapActivities(sourceActivities, swapRows, isLive ? undefined : { fromTime, toTime })
       : sourceActivities;
 
@@ -316,6 +366,25 @@ export async function swapReplaceActivities(
     // The deposits the journal named keep their label when the swap history gives no answer
     return labelPerpsDepositActivities(activities, deposits);
   }
+}
+
+/**
+ * Whether the swap history has the row only for its route: on the page of a token the route passes through, or after the
+ * swap expired as an unsent quote. An app that does not know routes reads the history without such rows.
+ */
+function getIsReadForRouteAlone(swap: ApiSwapHistoryItem, { from, to }: ApiSwapActivity, tokenId?: string) {
+  return (swap.status === 'expired' && getIsSentByRouteAlone(swap))
+    || Boolean(tokenId && getIsPassedByRoute({ from, to, route: swap.route }, tokenId));
+}
+
+/**
+ * The rows that show routes and those of their hops, a route that stopped included: its hops are rows of the backend
+ * in the store, and the chain's own actions would show beside them
+ */
+function getRouteRowIds(rows: readonly ApiSwapHistoryItem[]) {
+  return new Set(rows.flatMap(({ id, route, routeSwapId }) => (
+    route ? [id, ...route.hops.flatMap(({ swapId }) => swapId ?? [])] : routeSwapId ? [id] : []
+  )));
 }
 
 export function canHaveBackendDexSwap(tokenId: string | undefined, activities: ApiActivity[]) {

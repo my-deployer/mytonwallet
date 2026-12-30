@@ -12,14 +12,20 @@ import { getFullStakingBalance } from './staking';
 
 type ChangePrefix = 'up' | 'down' | undefined;
 
+/**
+ * `perpsEquityUsd` is the equity of the wallet's open Futures positions. It adds no change, as the change follows
+ * the prices of the tokens alone. Positions at a loss can leave the value of a day ago at zero or less, which gives
+ * no percent.
+ */
 export function calculateFullBalance(
   tokens?: UserToken[],
   stakingStates?: ApiStakingState[],
   baseCurrencyRate: string = '1',
+  perpsEquityUsd?: string,
 ) {
   const stakingStateByTokenId = buildArrayCollectionByKey(stakingStates ?? [], 'tokenId');
 
-  let primaryValueUsd = Big(0);
+  let primaryValueUsd = Big(perpsEquityUsd ?? 0);
   let changeValueUsd = Big(0);
 
   for (const token of tokens ?? []) {
@@ -42,9 +48,14 @@ export function calculateFullBalance(
   const primaryValue = primaryValueUsd.mul(baseCurrencyRate);
 
   const [primaryWholePart, primaryFractionPart] = formatNumber(primaryValue).split('.');
-  const changeValue = changeValueUsd.mul(baseCurrencyRate).round(4).toNumber();
+  const exactChangeValue = changeValueUsd.mul(baseCurrencyRate);
+  const changeValue = exactChangeValue.round(4).toNumber();
 
-  const changePercent = round(primaryValue ? (changeValue / (primaryValue.toNumber() - changeValue)) * 100 : 0, 2);
+  // The rounded change would leave a sliver of a day-ago value that is zero, and so an enormous percent
+  const dayAgoValue = primaryValue.minus(exactChangeValue);
+  const changePercent = dayAgoValue.gt(0)
+    ? round(exactChangeValue.div(dayAgoValue).mul(100).toNumber(), 2)
+    : undefined;
   const changePrefix: ChangePrefix = changeValue > 0 ? 'up' : changeValue < 0 ? 'down' : undefined;
 
   return {
@@ -58,20 +69,23 @@ export function calculateFullBalance(
   };
 }
 
+export type FullBalance = ReturnType<typeof calculateFullBalance>;
+
 // Gives the same `primaryValue` as `calculateFullBalance`, but straight from the raw balances. Multi-account
 // lists need only the total of a wallet, and building a `UserToken` list for each of them is too expensive.
 // The result must match `calculateFullBalance`: same token set, same staking handling, same
-// `STAKED_TOKEN_IDS` exclusion.
+// `STAKED_TOKEN_IDS` exclusion, same Futures positions.
 export function calculateTotalBalanceValue(
   balancesByTokenId: ApiBalanceByTokenId | undefined,
   tokenInfo: GlobalState['tokenInfo'],
   deletedTokenIds: string[] | undefined,
   stakingStates?: ApiStakingState[],
   baseCurrencyRate: string = '1',
+  perpsEquityUsd?: string,
 ) {
   const stakingStateByTokenId = buildArrayCollectionByKey(stakingStates ?? [], 'tokenId');
 
-  let primaryValueUsd = Big(0);
+  let primaryValueUsd = Big(perpsEquityUsd ?? 0);
 
   for (const tokenId in balancesByTokenId) {
     const info = tokenInfo.byTokenId[tokenId];

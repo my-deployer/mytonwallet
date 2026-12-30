@@ -11,6 +11,7 @@ export interface ApiFuturesRouteEstimateRequest {
   from: string;
   /** Exact-in amount of `from` */
   fromAmount: string;
+  /** What the swap and the deposit of the coin may take together, in percent */
   slippage: number;
   /** The wallet's native coins by chain, decimal, which pay the deposit's gas before the swap keeps a reserve for it */
   nativeBalances?: Partial<Record<ApiChain, string>>;
@@ -20,7 +21,7 @@ export interface ApiFuturesRouteEstimateRequest {
 export interface ApiFuturesRouteQuote extends ApiSwapRouteQuote {
   /** At the quoted delivery */
   spendAmount: string;
-  /** At the least the swap may deliver */
+  /** At the least the swap may deliver, which leaves the deposit its own part of the slippage */
   spendMinAmount: string;
 }
 
@@ -38,7 +39,8 @@ export interface ApiFuturesRouteOrderRequest {
   leverage: number;
   /**
    * The least USDC the deposit of the native coin must credit, as the review showed it (`route.minimum.depositAmount`
-   * of the quote). The order is not sent for less, and the operation stops with the native coin in the wallet.
+   * of the quote). The order is not sent for less, and the operation stops with the native coin in the wallet. Nothing
+   * starts without it, as a preview carries none.
    */
   minAmount?: string;
   /** The size of the order at that least deposit (`route.minimum.orderSize`), which the order book must fill */

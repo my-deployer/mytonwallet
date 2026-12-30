@@ -40,7 +40,7 @@ import { ApiTransactionDraftError, ApiTransactionError } from '../../types';
 import { ApiCommonError } from '../../types';
 
 import { DEFAULT_FEE, DIESEL_ADDRESS, STON_PTON_ADDRESS } from '../../../config';
-import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
+import { mergeAbortSignalsWithTimeout, raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { bigintMultiplyToNumber } from '../../../util/bigint';
 import { CircuitOpenError } from '../../../util/circuitBreaker';
@@ -48,6 +48,7 @@ import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { getToncoinAmountForTransfer } from '../../../util/fee/getTonOperationFees';
 import { explainApiTransferFee, getDieselTokenAmount, isDieselAvailable } from '../../../util/fee/transferFee';
 import { classifyFetchFailure } from '../../../util/fetch';
+import { createUrgentFetchDemand } from '../../../util/fetchDemand';
 import { omit, pick, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
@@ -110,6 +111,8 @@ const WAIT_TRANSFER_TIMEOUT = MINUTE;
 const WAIT_PAUSE = SEC;
 
 const WALLET_INFO_CACHE_TTL = 5 * SEC;
+// The user waits for a draft, while the retries of one request to a provider that hangs take minutes
+const DRAFT_DEADLINE = 20 * SEC;
 
 async function getMfaExtensionSeqnoWithFallback(
   network: ApiNetwork,
@@ -128,13 +131,13 @@ async function getMfaExtensionSeqnoWithFallback(
 
     try {
       if (!Address.parse(storedExtensionAddress).equals(Address.parse(resolved))) {
-        return await getMfaExtensionSeqno(network, resolved, signal);
+        return await getMfaExtensionSeqno(network, resolved, signal, demand);
       }
     } catch {
       // Ignore parsing issues and try resolved address anyway.
     }
 
-    return await getMfaExtensionSeqno(network, resolved);
+    return await getMfaExtensionSeqno(network, resolved, undefined, demand);
   }
 }
 
@@ -223,6 +226,26 @@ export async function checkTransactionDraft(
   options: CustomTransactionOptions<ApiCheckTransactionDraftOptions>,
   signal?: AbortSignal,
 ): Promise<ApiCheckTransactionDraftResult> {
+  // Someone waits for the draft, so its provider requests go ahead of the background ones and through an open breaker
+  const demand = createUrgentFetchDemand();
+  const deadline = mergeAbortSignalsWithTimeout(DRAFT_DEADLINE);
+
+  try {
+    return await raceWithAbortSignal(checkTransactionDraftWithoutDeadline(options, demand, signal), deadline.signal);
+  } catch (err) {
+    if (!deadline.signal.aborted) throw err;
+    throwIfAborted(signal);
+    return { error: ApiCommonError.ServerError };
+  } finally {
+    deadline.cleanup();
+  }
+}
+
+async function checkTransactionDraftWithoutDeadline(
+  options: CustomTransactionOptions<ApiCheckTransactionDraftOptions>,
+  demand: FetchDemand,
+  signal?: AbortSignal,
+): Promise<ApiCheckTransactionDraftResult> {
   const {
     accountId,
     amount = 0n,
@@ -240,14 +263,14 @@ export async function checkTransactionDraft(
   let result: ApiCheckTransactionDraftResult = {};
 
   try {
-    result = await checkToAddress(network, toAddress, signal);
+    result = await checkToAddress(network, toAddress, signal, demand);
     if ('error' in result) {
       return result;
     }
 
     toAddress = result.resolvedAddress!;
 
-    const { isInitialized } = await getContractInfo(network, toAddress, signal);
+    const { isInitialized } = await getContractInfo(network, toAddress, signal, demand);
 
     let stateInit: Cell | undefined;
 
@@ -264,8 +287,8 @@ export async function checkTransactionDraft(
 
     if (result.isBounceable && !isInitialized && !stateInit) {
       result.isToAddressNew = !(await (signal
-        ? fetchHasTransaction(network, toAddress, signal)
-        : checkHasTransaction(network, toAddress)));
+        ? fetchHasTransaction(network, toAddress, signal, demand)
+        : checkHasTransaction(network, toAddress, demand)));
       return {
         ...result,
         error: ApiTransactionDraftError.InactiveContract,
@@ -285,7 +308,7 @@ export async function checkTransactionDraft(
     const wallet = getTonWallet(account.byChain.ton);
     const { address } = account.byChain.ton;
     const signer = getSigner(accountId, account, undefined, true);
-    const walletInfo = await getWalletInfo(network, wallet, signal);
+    const walletInfo = await getWalletInfo(network, wallet, signal, demand);
     if (!signal) {
       rememberWalletInfo(network, address, walletInfo);
     }
@@ -298,7 +321,7 @@ export async function checkTransactionDraft(
     let realFee: bigint;
     let payload: Cell | undefined;
 
-    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer);
+    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer, demand);
     if ('error' in payloadResult) {
       return { ...result, error: payloadResult.error };
     }
@@ -320,6 +343,7 @@ export async function checkTransactionDraft(
         forwardAmount,
         isLedger: account.type === 'ledger',
         ...(signal && { signal }),
+        demand,
       });
       ({ amount: toncoinAmount, toAddress, payload } = tokenTransfer);
       const { realAmount: realToncoinAmount, isTokenWalletDeployed, mintlessTokenBalance } = tokenTransfer;
@@ -331,7 +355,7 @@ export async function checkTransactionDraft(
 
       const tokenWalletAddress = toAddress;
       balance = await calculateTokenBalanceWithMintless(
-        network, tokenWalletAddress, isTokenWalletDeployed, mintlessTokenBalance, signal,
+        network, tokenWalletAddress, isTokenWalletDeployed, mintlessTokenBalance, signal, demand,
       );
     }
 
@@ -343,6 +367,7 @@ export async function checkTransactionDraft(
       account.byChain.ton.mfa,
       'checkTransactionDraft',
       signal,
+      demand,
     );
 
     // A plain native Max draft prices the refill without spending its reserve; affordability still uses `amount`
@@ -379,7 +404,7 @@ export async function checkTransactionDraft(
       mfaExtensionSeqno !== undefined
         ? getMfaTraceEmulation(signingResult.mfaNetworkFee ?? 0n)
         : await emulateTransactionWithFallback(
-          network, wallet, signingResult.transaction, walletInfo.isInitialized, signal,
+          network, wallet, signingResult.transaction, walletInfo.isInitialized, signal, undefined, demand,
         ),
     );
 
@@ -411,6 +436,7 @@ export async function checkTransactionDraft(
           tokenBalance: balance,
           transferAmount: toncoinAmount,
           signal,
+          demand,
         });
       }
 
@@ -469,10 +495,12 @@ function estimateDiesel(
   }, undefined, signal);
 }
 
-export async function checkToAddress(network: ApiNetwork, toAddress: string, signal?: AbortSignal) {
-  const resolved = await resolveAddress(network, toAddress, undefined, signal).catch((err) => {
+export async function checkToAddress(
+  network: ApiNetwork, toAddress: string, signal?: AbortSignal, demand?: FetchDemand,
+) {
+  const resolved = await resolveAddress(network, toAddress, undefined, signal, demand).catch((err) => {
     throwIfAborted(signal);
-    return err instanceof CircuitOpenError ? { error: ApiCommonError.ServerError } : handleServerError(err);
+    return handleServerError(err);
   });
   if ('error' in resolved) return resolved;
   toAddress = resolved.address;
@@ -529,6 +557,8 @@ export async function submitGasfullTransfer(
   let { toAddress } = options;
 
   const { network } = parseAccountId(accountId);
+  // Someone waits for the transfer, so its provider requests go ahead of the background ones and through an open breaker
+  const demand = createUrgentFetchDemand();
 
   try {
     const account = await fetchStoredChainAccount(accountId, 'ton');
@@ -536,7 +566,7 @@ export async function submitGasfullTransfer(
     const wallet = getTonWallet(account.byChain.ton);
     const signer = getSigner(accountId, account, enclaveToken);
 
-    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer);
+    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer, demand);
     if ('error' in payloadResult) return payloadResult;
     let payload = payloadResult.cell;
     const { encryptedComment } = payloadResult;
@@ -566,6 +596,7 @@ export async function submitGasfullTransfer(
         payload,
         forwardAmount,
         isLedger: account.type === 'ledger',
+        demand,
       }));
     }
 
@@ -575,7 +606,7 @@ export async function submitGasfullTransfer(
 
       try {
         const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress);
-        const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet);
+        const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet, undefined, demand);
 
         const { seqno, balance: toncoinBalance, isInitialized } = walletInfo;
         logDeploymentStateDrift(fromAddress, account.byChain.ton.isInitialized, isInitialized);
@@ -586,6 +617,8 @@ export async function submitGasfullTransfer(
           wallet,
           account.byChain.ton.mfa,
           'submitTransfer',
+          undefined,
+          demand,
         );
 
         const messages = [{
@@ -661,7 +694,9 @@ export async function submitGasfullTransfer(
               return { error: ApiTransactionError.InsufficientBalance };
             }
           } else {
-            const { networkFee } = await emulateTransactionWithFallback(network, wallet, transaction, isInitialized);
+            const { networkFee } = await emulateTransactionWithFallback(
+              network, wallet, transaction, isInitialized, undefined, undefined, demand,
+            );
 
             const isEnoughBalance = isFullTonTransfer
               ? toncoinBalance > networkFee
@@ -673,7 +708,7 @@ export async function submitGasfullTransfer(
           }
         }
 
-        const client = getTonClient(network);
+        const client = getTonClient(network, demand);
         const broadcast = async () => {
           const { msgHash, msgHashNormalized } = await sendExternal(
             client, wallet, transaction, undefined, isInitialized,
@@ -751,12 +786,14 @@ export async function submitGaslessTransfer(
     } = options;
 
     const { network } = parseAccountId(accountId);
+    // Someone waits for the transfer, as in `submitGasfullTransfer`
+    const demand = createUrgentFetchDemand();
 
     const account = await fetchStoredChainAccount(accountId, 'ton');
     const { address: fromAddress, version } = account.byChain.ton;
     const signer = getSigner(accountId, account, enclaveToken);
 
-    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer);
+    const payloadResult = await convertPayloadToCell(rawPayload, network, toAddress, signer, demand);
     if ('error' in payloadResult) return payloadResult;
     const { cell: payload, encryptedComment } = payloadResult;
 
@@ -770,6 +807,7 @@ export async function submitGaslessTransfer(
         payload,
         forwardAmount,
         isLedger: account.type === 'ledger',
+        demand,
       }),
     ];
 
@@ -784,6 +822,7 @@ export async function submitGaslessTransfer(
           shouldSkipMintless: true,
           payload: getOurFeePayload(),
           isLedger: account.type === 'ledger',
+          demand,
         }),
       );
     }
@@ -794,6 +833,7 @@ export async function submitGaslessTransfer(
       messages,
       isGasless: true,
       noFeeCheck,
+      demand,
     });
     if ('error' in result) return result;
     if ('mfaRequest' in result) return { error: ApiCommonError.Unexpected };
@@ -822,6 +862,7 @@ async function convertPayloadToCell(
   network: ApiNetwork,
   toAddress: string,
   signer: Signer,
+  demand?: FetchDemand,
 ): Promise<{ cell?: Cell; encryptedComment?: string } | { error: ApiAnyDisplayError }> {
   if (!payload || payload instanceof Cell) {
     return { cell: payload };
@@ -829,7 +870,7 @@ async function convertPayloadToCell(
 
   if (payload.type === 'comment') {
     if (payload.shouldEncrypt) {
-      return makeEncryptedCommentPayload(payload.text, network, toAddress, signer);
+      return makeEncryptedCommentPayload(payload.text, network, toAddress, signer, demand);
     }
 
     return { cell: buildComment(payload.text) };
@@ -851,8 +892,9 @@ async function makeEncryptedCommentPayload(
   network: ApiNetwork,
   toAddress: string,
   signer: Signer,
+  demand?: FetchDemand,
 ) {
-  const toPublicKey = await getWalletPublicKey(network, toAddress);
+  const toPublicKey = await getWalletPublicKey(network, toAddress, demand);
   if (!toPublicKey) {
     return { error: ApiTransactionDraftError.WalletNotInitialized };
   }
@@ -1111,6 +1153,8 @@ interface SubmitMultiTransferOptions {
   noFeeCheck?: boolean;
   /** A preceding batch must be consumed before another transaction can be sent */
   previousSeqno?: number;
+  /** Who waits for the provider requests of the transfer; background work when omitted */
+  demand?: FetchDemand;
 }
 
 type ApiSubmitMultiTransferWithMfaResult = ApiSubmitMultiTransferResult | {
@@ -1119,7 +1163,7 @@ type ApiSubmitMultiTransferWithMfaResult = ApiSubmitMultiTransferResult | {
 
 async function submitMultiTransferInternal(
   {
-    accountId, signer, messages, expireAt, isGasless, noFeeCheck, previousSeqno,
+    accountId, signer, messages, expireAt, isGasless, noFeeCheck, previousSeqno, demand,
   }: SubmitMultiTransferOptions,
   options?: { allowMfaRequest?: boolean },
 ): Promise<ApiSubmitMultiTransferWithMfaResult> {
@@ -1142,7 +1186,7 @@ async function submitMultiTransferInternal(
 
       try {
         const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress);
-        const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet);
+        const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet, undefined, demand);
         const { seqno, balance, isInitialized: walletIsInitialized } = walletInfo;
         logDeploymentStateDrift(fromAddress, account.byChain.ton.isInitialized, walletIsInitialized);
 
@@ -1155,6 +1199,8 @@ async function submitMultiTransferInternal(
           wallet,
           account.byChain.ton.mfa,
           'submitMultiTransfer',
+          undefined,
+          demand,
         );
 
         const gaslessType = isGasless && version ? GASLESS_ROUTE_BY_WALLET_VERSION[version] : undefined;
@@ -1213,13 +1259,16 @@ async function submitMultiTransferInternal(
             wallet,
             transaction,
             walletIsInitialized,
+            undefined,
+            undefined,
+            demand,
           );
           if (balance < totalAmount + networkFee) {
             return { error: ApiTransactionError.InsufficientBalance };
           }
         }
 
-        const client = getTonClient(network);
+        const client = getTonClient(network, demand);
         const { msgHash, boc, paymentLink, msgHashNormalized } = await sendExternal(
           client,
           wallet,
@@ -1275,10 +1324,10 @@ async function submitMultiTransferInternal(
 //  2) renew multiple domains in a single function call,
 //  3) simplify the implementation of swapping with Ledger
 export async function submitMultiTransfer({
-  accountId, signer, messages, expireAt, isGasless, noFeeCheck,
+  accountId, signer, messages, expireAt, isGasless, noFeeCheck, demand,
 }: SubmitMultiTransferOptions): Promise<ApiSubmitSingleFATransferResult | { error: ApiAnyDisplayError }> {
   const result = await submitMultiTransferInternal({
-    accountId, signer, messages, expireAt, isGasless, noFeeCheck,
+    accountId, signer, messages, expireAt, isGasless, noFeeCheck, demand,
   });
 
   return 'mfaRequest' in result ? { error: ApiCommonError.Unexpected } : result as ApiSubmitSingleFATransferResult;
@@ -1709,6 +1758,7 @@ async function getDiesel({
   tokenBalance,
   transferAmount,
   signal,
+  demand,
 }: {
   accountId: string;
   tokenAddress: string;
@@ -1718,6 +1768,7 @@ async function getDiesel({
   tokenBalance?: bigint;
   transferAmount?: bigint;
   signal?: AbortSignal;
+  demand?: FetchDemand;
 }): Promise<ApiFetchEstimateDieselResult> {
   const { network } = parseAccountId(accountId);
   if (network !== 'mainnet') return DIESEL_NOT_AVAILABLE;
@@ -1732,10 +1783,10 @@ async function getDiesel({
   const gaslessRoute = version && GASLESS_ROUTE_BY_WALLET_VERSION[version];
   if (!gaslessRoute) return DIESEL_NOT_AVAILABLE;
 
-  toncoinBalance ??= await getWalletBalance(network, wallet, signal);
+  toncoinBalance ??= await getWalletBalance(network, wallet, signal, demand);
   if (toncoinBalance >= MAX_BALANCE_WITH_CHECK_DIESEL) return DIESEL_NOT_AVAILABLE;
 
-  const fee = await getDieselToncoinFee(token, address, transferAmount, signal);
+  const fee = await getDieselToncoinFee(token, address, transferAmount, signal, demand);
   const toncoinNeeded = fee.amount - toncoinBalance;
 
   if (toncoinNeeded <= 0n) return DIESEL_NOT_AVAILABLE;
@@ -1764,7 +1815,7 @@ async function getDiesel({
   }
 
   tokenBalance ??= await raceWithAbortSignal(
-    () => getTokenBalanceWithMintless(network, address, tokenAddress),
+    () => getTokenBalanceWithMintless(network, address, tokenAddress, demand),
     signal,
   );
   const canPayDiesel = tokenBalance >= tokenAmount;
@@ -1786,7 +1837,7 @@ async function getDiesel({
  * `isStars` tells whether the fee is estimated considering that the diesel will be paid in stars.
  */
 async function getDieselToncoinFee(
-  token: ApiToken, fromAddress: string, transferAmount?: bigint, signal?: AbortSignal,
+  token: ApiToken, fromAddress: string, transferAmount?: bigint, signal?: AbortSignal, demand?: FetchDemand,
 ) {
   const isStars = !token.isGaslessEnabled && token.isStarsEnabled;
   let { amount, realAmount: realFee } = getToncoinAmountForTransfer(token, false);
@@ -1802,6 +1853,7 @@ async function getDieselToncoinFee(
         payload: getOurFeePayload(),
         shouldSkipMintless: true,
         signal,
+        demand,
       }));
     } catch (err) {
       throwIfAborted(signal);

@@ -82,14 +82,12 @@ object TonConfig : MBlockchainConfig {
     }
 
     override fun isValidDNS(address: String): Boolean {
+        // Only the name before the zone ignores case
         val zones = listOf(
-            Regex("""^([-\da-z]+\.){0,2}[-\da-z]{4,126}\.ton$""", RegexOption.IGNORE_CASE),
-            Regex("""^([-\da-z]+\.){0,2}[-_\da-z]{4,32}\.t\.me$""", RegexOption.IGNORE_CASE),
-            Regex(
-                """^([-\da-z]+\.){0,2}[\da-z]{1,24}\.(vip|ton\.vip|vip\.ton)$""",
-                RegexOption.IGNORE_CASE
-            ),
-            Regex("""^([-\da-z]+\.){0,2}[-\da-z]{1,127}\.grm$""", RegexOption.IGNORE_CASE)
+            Regex("""^(?i:([-\da-z]+\.){0,2}[-\da-z]{4,126})\.ton$"""),
+            Regex("""^(?i:([-\da-z]+\.){0,2}[-_\da-z]{4,32})\.t\.me$"""),
+            Regex("""^(?i:([-\da-z]+\.){0,2}[\da-z]{1,24})\.(vip|ton\.vip|vip\.ton)$"""),
+            Regex("""^(?i:([-\da-z]+\.){0,2}[-\da-z]{1,127})\.grm$""")
         )
         return zones.any { it.matches(address) }
     }

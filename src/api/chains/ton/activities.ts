@@ -1,3 +1,4 @@
+import type { FetchDemand } from '../../../util/fetchDemand';
 import type {
   ApiActivity,
   ApiDecryptCommentOptions,
@@ -22,7 +23,7 @@ import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { extractKey, findDifference, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { parseTokenId } from '../../../util/tokenId';
-import withCacheAsync from '../../../util/withCacheAsync';
+import { withFetchDemandCacheAsync } from '../../../util/withCacheAsync';
 import { getSigner } from './util/signer';
 import { fetchTokenWalletAddress, resolveTokenWalletAddress } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
@@ -43,14 +44,20 @@ const TRACE_RETRY_DELAY = SEC;
 // `'truthy'` rather than a TTL: this backs the "you are sending to an address that has never
 // been used" warning, so a stale negative would show that warning about an address which has
 // since been used. Once true it can never become false again.
-export const checkHasTransaction = withCacheAsync(fetchHasTransaction, 'truthy');
+export const checkHasTransaction = withFetchDemandCacheAsync(
+  (demand, network: ApiNetwork, address: string) => fetchHasTransaction(network, address, undefined, demand),
+  'truthy',
+);
 
-export async function fetchHasTransaction(network: ApiNetwork, address: string, signal?: AbortSignal) {
+export async function fetchHasTransaction(
+  network: ApiNetwork, address: string, signal?: AbortSignal, demand?: FetchDemand,
+) {
   const transactions = await fetchTransactions({
     network,
     address,
     limit: 1,
     signal,
+    demand,
   });
   return Boolean(transactions.length);
 }

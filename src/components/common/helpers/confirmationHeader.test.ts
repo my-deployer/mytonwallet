@@ -65,6 +65,14 @@ describe('getDappTransferAssets', () => {
     expect(assets).toEqual([{ type: 'token', token: USDT, amount: 748_210_000n }]);
   });
 
+  it('leaves out the top-up of the two-factor protection that the wallet adds to the request', () => {
+    const transfer = buildTransfer(buildTokenPayload(USDT.tokenId, 1_000_000n));
+    const refill = buildTransfer(undefined, { amount: 15_000_000n, isMfaRefill: true });
+    const assets = getDappTransferAssets([transfer, refill], false, TOKENS_BY_TOKEN_ID);
+
+    expect(assets).toEqual([{ type: 'token', token: USDT, amount: 1_000_000n }]);
+  });
+
   it('reads non-standard jetton transfers and burns the same way', () => {
     const assets = getDappTransferAssets([
       buildTransfer({

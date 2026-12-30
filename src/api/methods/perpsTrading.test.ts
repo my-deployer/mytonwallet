@@ -879,7 +879,7 @@ describe('opening from a total spending budget', () => {
       explainedFee: explainApiTransferFee({ tokenId, fee: 1_029_562n }),
     });
     jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ amount, amountUnit }) => Promise.resolve({
-      depositAmount: amount, orderMargin: amountUnit ? '10' : '47.846', minimumCredit: '10.5',
+      depositAmount: amount, orderMargin: Big(amount).lt(12) ? '10' : '47.846', minimumCredit: '10.5',
       ...(amountUnit && { originAmount: '11' }),
     }));
     await perpsPreviewOpen(account, order);
@@ -1242,6 +1242,141 @@ describe('opening from a total spending budget', () => {
     });
   });
 
+  test('the form prices the minimum by what the swap guarantees, and again once the review refused it', async () => {
+    const transfer = jest.spyOn(await import('./transfer'), 'checkTransactionDraft')
+      .mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 500000000000000n } } } as any);
+    try {
+      const contract = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9';
+      const tokenId = `arbitrum:${contract}`;
+      jest.mocked(fetchStoredAddress).mockResolvedValue(WALLET);
+      jest.mocked(chains.arbitrum.fetchTokenDecimals).mockResolvedValue(6);
+      jest.mocked(chains.arbitrum.getWalletAssets).mockResolvedValue({
+        [tokenId]: 50_000000n, [getChainConfig('arbitrum').nativeToken.tokenId]: 1000000000000000n,
+      });
+      jest.mocked(perpsEstimatePosition).mockResolvedValue({
+        size: '0.0002', orderValue: '20', marginRequired: '10', estimatedFees: { ...fees, trading: '0.0266' },
+      });
+      // 11 USDT0 are expected to credit the 10.5 USDC an order takes. A USDT0 is guaranteed to credit 0.875 USDC, so
+      // the order takes 12 of them, and 12.5 once a USDT0 is guaranteed to credit 0.84.
+      let guaranteed = '0.875';
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ amount, amountUnit, from }) => {
+        const credit = from && !amountUnit ? Big(amount).times(guaranteed) : Big(amount);
+        return Promise.resolve({
+          depositAmount: credit.toFixed(6), orderMargin: credit.div('1.05').toFixed(6), minimumCredit: '10.5',
+          ...(amountUnit && { originAmount: '11' }),
+        });
+      });
+      const order = { ...draft, leverage: 2, amountIncludesFees: true,
+        depositFrom: { tokenId, blockchain: 'arbitrum', symbol: 'USDT0', decimals: 6, priceUsd: 1 } };
+
+      for (const amount of ['11.8', '5']) {
+        for (const quoteOrder of [perpsPreviewOpen, perpsPrepareOrder]) {
+          await expect(quoteOrder(account, { ...order, amount })).rejects.toMatchObject({
+            message: 'PerpsAmountTooSmall', minimumAmount: '12',
+          });
+        }
+      }
+      for (const quoteOrder of [perpsPreviewOpen, perpsPrepareOrder]) {
+        await expect(quoteOrder(account, { ...order, amount: '12' })).resolves.toMatchObject({ spendBudget: '12' });
+      }
+
+      guaranteed = '0.84';
+      await expect(perpsPrepareOrder(account, { ...order, amount: '12' })).rejects.toThrow('PerpsAmountTooSmall');
+      await expect(perpsPreviewOpen(account, { ...order, amount: '5' })).rejects.toMatchObject({
+        message: 'PerpsAmountTooSmall', minimumAmount: '12.5',
+      });
+    } finally {
+      transfer.mockRestore();
+    }
+  });
+
+  test.each([
+    ['is refused', () => Promise.resolve({ error: 'PerpsRouteUnavailable' })],
+    ['times out', () => Promise.reject(new Error('Request timed out'))],
+  ])('the form keeps the expected minimum when the quote of the guaranteed one %s', async (_, answer) => {
+    const transfer = jest.spyOn(await import('./transfer'), 'checkTransactionDraft')
+      .mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 100000000n } } } as any);
+    try {
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ from, amountUnit, amount }) => (from && !amountUnit
+        ? answer() : Promise.resolve({
+          depositAmount: amount, orderMargin: '10', minimumCredit: '10.5', ...(from && { originAmount: '11.02' }),
+        })));
+      const order = { ...draft, amountIncludesFees: true,
+        depositFrom: { tokenId: 'ton:native', symbol: 'TON', blockchain: 'ton', decimals: 9, priceUsd: 1 } };
+
+      for (const amount of ['50', '50', '40']) {
+        await expect(perpsPreviewOpen(account, { ...order, amount })).resolves.toMatchObject({ spendBudget: amount });
+      }
+      await expect(perpsPreviewOpen(account, { ...order, amount: '5' })).rejects.toMatchObject({
+        message: 'PerpsAmountTooSmall', minimumAmount: '11.121',
+      });
+      const swapQuotes = jest.mocked(perpsQuoteOpenBudget).mock.calls.filter(([{ from }]) => from);
+      expect(swapQuotes).toHaveLength(2);
+    } finally {
+      transfer.mockRestore();
+    }
+  });
+
+  test('the form does not wait for a slow quote of the guaranteed minimum and takes it once it arrives', async () => {
+    const transfer = jest.spyOn(await import('./transfer'), 'checkTransactionDraft')
+      .mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 100000000n } } } as any);
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const guaranteed = new Deferred<any>();
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ from, amountUnit, amount }) => (from && !amountUnit
+        ? guaranteed.promise : Promise.resolve({
+          depositAmount: amount, orderMargin: '10', minimumCredit: '10.5', ...(from && { originAmount: '11' }),
+        })));
+      const order = { ...draft, amount: '12', amountIncludesFees: true,
+        depositFrom: { tokenId: 'ton:native', symbol: 'TON', blockchain: 'ton', decimals: 9, priceUsd: 1 } };
+
+      const first = perpsPreviewOpen(account, order);
+      await jest.advanceTimersByTimeAsync(3_000);
+      await expect(first).resolves.toMatchObject({ spendBudget: '12' });
+      await expect(perpsPreviewOpen(account, order)).resolves.toMatchObject({ spendBudget: '12' });
+
+      // 11 TON are guaranteed to credit 9.24 USDC, so 10.5 USDC take 12.5 of them and the fee of 0.101
+      guaranteed.resolve({ depositAmount: '9.24', orderMargin: '8.8', minimumCredit: '10.5' });
+      await jest.advanceTimersByTimeAsync(0);
+      await expect(perpsPreviewOpen(account, { ...order, amount: '11.9' })).rejects.toMatchObject({
+        message: 'PerpsAmountTooSmall', minimumAmount: '12.601',
+      });
+    } finally {
+      jest.useRealTimers();
+      transfer.mockRestore();
+    }
+  });
+
+  test('a review refused after another form opened leaves the minimum of that form alone', async () => {
+    const transfer = jest.spyOn(await import('./transfer'), 'checkTransactionDraft')
+      .mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 100000000n } } } as any);
+    try {
+      const isReviewing = new Deferred();
+      const refusal = new Deferred<any>();
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ reserveSwapQuote, amount }) => {
+        if (reserveSwapQuote) isReviewing.resolve();
+        return reserveSwapQuote ? refusal.promise : Promise.resolve({
+          depositAmount: amount, orderMargin: '10.6', minimumCredit: '10.5', originAmount: '11.02',
+        });
+      });
+      const order = { ...draft, amount: '50', amountIncludesFees: true,
+        depositFrom: { tokenId: 'ton:native', symbol: 'TON', blockchain: 'ton', decimals: 9, priceUsd: 1 } };
+
+      const review = perpsPrepareOrder(account, order);
+      await isReviewing.promise;
+      await perpsPreviewOpen(account, { ...order, leverage: 3 });
+      refusal.resolve({ depositAmount: '9', orderMargin: '8.6', minimumCredit: '10.5' });
+      await expect(review).rejects.toThrow('PerpsAmountTooSmall');
+      await perpsPreviewOpen(account, { ...order, leverage: 3 });
+
+      const swapQuotes = jest.mocked(perpsQuoteOpenBudget).mock.calls
+        .filter(([{ from, leverage }]) => from && leverage === 3);
+      expect(swapQuotes).toHaveLength(2);
+    } finally {
+      transfer.mockRestore();
+    }
+  });
+
   test('typing reuses a dry TON minimum, checks the boundary and never reserves a swap', async () => {
     const transfer = jest.spyOn(await import('./transfer'), 'checkTransactionDraft')
       .mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 100000000n } } } as any);
@@ -1253,6 +1388,8 @@ describe('opening from a total spending budget', () => {
         .mockResolvedValueOnce({
           depositAmount: '10.5', originAmount: '11.089', orderMargin: '10', minimumCredit: '10.5',
         })
+        // 11.089 TON are guaranteed to credit 10.3959375 USDC, so 10.5 USDC take 11.2 of them and the fee of 0.101
+        .mockResolvedValueOnce({ depositAmount: '10.3959375', orderMargin: '9.9', minimumCredit: '10.5' })
         .mockResolvedValueOnce({ depositAmount: '10.49', orderMargin: '9.99', minimumCredit: '10.5' });
       const { priceUsd, ...token } = order.depositFrom;
       jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) =>
@@ -1260,21 +1397,24 @@ describe('opening from a total spending budget', () => {
       await perpsGetFundingRequirements(account, { ...order, amount: '' });
       for (const amount of ['1', '10.32']) {
         await expect(perpsPreviewOpen(account, { ...order, amount, depositFrom: { priceUsd, ...token } }))
-          .rejects.toMatchObject({ message: 'PerpsAmountTooSmall', minimumAmount: '11.19' });
+          .rejects.toMatchObject({ message: 'PerpsAmountTooSmall', minimumAmount: '11.301' });
       }
-      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(2);
+      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(3);
       expect(perpsQuoteOpenBudget).toHaveBeenNthCalledWith(1, expect.objectContaining({ price: '99980' }));
-      expect(perpsQuoteOpenBudget).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(perpsQuoteOpenBudget).toHaveBeenNthCalledWith(2, expect.objectContaining({
         amountUnit: 'usdc', amount: '10.5', from: 'ton:native', price: '99980',
       }));
-      await expect(perpsPreviewOpen(account, { ...order, amount: '11.19' })).rejects.toThrow('PerpsAmountTooSmall');
       expect(perpsQuoteOpenBudget).toHaveBeenLastCalledWith(expect.objectContaining({
         amount: '11.089', price: '99980',
+      }));
+      await expect(perpsPreviewOpen(account, { ...order, amount: '11.31' })).rejects.toThrow('PerpsAmountTooSmall');
+      expect(perpsQuoteOpenBudget).toHaveBeenLastCalledWith(expect.objectContaining({
+        amount: '11.209', price: '99980',
       }));
       await expect(perpsPreviewOpen(account, { ...order, amount: '15' })).resolves.toMatchObject({
         spendBudget: '15', id: '', openPayment: { amount: '14.999' },
       });
-      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(3);
+      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(4);
       expect(perpsQuoteOpenBudget).not.toHaveBeenCalledWith(expect.objectContaining({ reserveSwapQuote: true }));
       expect(perpsEstimatePosition).not.toHaveBeenCalled();
     } finally {
@@ -1363,10 +1503,10 @@ describe('opening from a total spending budget', () => {
       expect(futuresRouteOrderEstimate).toHaveBeenCalledWith(account, {
         from: 'ton:EQDUST', fromAmount: '1000', slippage: 5, nativeBalances: { ton: '1' },
       });
-      // Exactly what the swap leaves is quoted, at the quoted delivery and at the least one, and nothing is reserved
+      // Exactly what the swap leaves is quoted, at the least delivery and at the quoted one, and nothing is reserved
       expect(jest.mocked(perpsQuoteOpenBudget).mock.calls.map(([request]) => request)).toEqual([
-        expect.objectContaining({ amount: '19.5', from: 'ton:native' }),
         expect.objectContaining({ amount: '18.5', from: 'ton:native' }),
+        expect.objectContaining({ amount: '19.5', from: 'ton:native' }),
       ]);
       expect(jest.mocked(perpsQuoteOpenBudget).mock.calls.some(([request]) => request.reserveSwapQuote)).toBe(false);
       expect(quote).toMatchObject({
@@ -1424,8 +1564,8 @@ describe('opening from a total spending budget', () => {
       // Each deposit is of exactly what the swap leaves, so no USDC amount is asked for and no quote is reserved
       const estimates = jest.mocked(perpsEstimatePosition).mock.calls.map(([request]) => request);
       expect(estimates).toEqual([
-        expect.objectContaining({ fundingSource: 'nearIntents', from: 'ton:native', originAmount: '19.5' }),
         expect.objectContaining({ fundingSource: 'nearIntents', from: 'ton:native', originAmount: '18.5' }),
+        expect.objectContaining({ fundingSource: 'nearIntents', from: 'ton:native', originAmount: '19.5' }),
       ]);
       expect(estimates.some((request) => request.depositAmount !== undefined || request.reserveSwapQuote)).toBe(false);
       expect(quote).toMatchObject({
@@ -1447,14 +1587,64 @@ describe('opening from a total spending budget', () => {
       expect(quote.openPayment).toBeUndefined();
     });
 
-    test('the least size of an increase is told at the price the review shows, not at that of its second quote',
+    test('the least collateral of an increase counts from the position the review shows', async () => {
+      // Less its $10 of profit, the position has $110 of collateral for the least deposit and $100 for the other quote
+      let marginUsed = '120';
+      jest.mocked(perpsGetPositions).mockImplementation(
+        () => Promise.resolve(state([{ ...position, marginUsed }]) as any),
+      );
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => {
+        const isLeast = originAmount === '18.5';
+        marginUsed = '110';
+        return Promise.resolve({
+          size: isLeast ? '0.00135' : '0.00143', orderValue: isLeast ? '135' : '143',
+          marginRequired: isLeast ? '13.5' : '14.3', estimatedFees: fees,
+          swapDeposit: {
+            source: 'nearIntents', amountIn: originAmount!, amountOut: '14.6', minAmountOut: isLeast ? '13.5' : '14.3',
+            originAsset: 'nep141:ton', destinationAsset: 'usdc',
+          },
+        });
+      });
+
+      const increase = { ...draft, editing: true, amount: '120', depositFrom: order.depositFrom };
+      await expect(perpsPrepareOrder(account, increase)).resolves.toMatchObject({
+        previousCollateral: '100', route: { minimum: { depositAmount: '13.5', collateral: '113.5' } },
+      });
+    });
+
+    test.each([
+      ['more than the quoted one', '1.19'],
+      ['4 cents less than the slippage takes of it', '1.08'],
+    ])('a small increase whose least delivery credits %s is refused', async (_, minAmountOut) => {
+      jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+      jest.mocked(futuresRouteOrderEstimate).mockResolvedValue(
+        { ...route, spendAmount: '1.6', spendMinAmount: '1.52', expiresAt: Date.now() + 120_000 },
+      );
+      // 1.52 of the 1.6 GRAM, worth $1.2, make 1.121 of the 1.18 USDC
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => {
+        const credit = originAmount === '1.6' ? '1.18' : minAmountOut;
+        return Promise.resolve({
+          size: Big(credit).div(10_000).round(5, Big.roundDown).toFixed(), orderValue: '10', marginRequired: '1',
+          estimatedFees: fees,
+          swapDeposit: {
+            source: 'nearIntents', amountIn: originAmount!, amountOut: '1.2', minAmountOut: credit,
+            originAsset: 'nep141:ton', destinationAsset: 'usdc',
+          },
+        });
+      });
+
+      const increase = { ...draft, editing: true, amount: '120', depositFrom: order.depositFrom };
+      await expect(perpsPrepareOrder(account, increase)).rejects.toThrow('PerpsRouteUnavailable');
+    });
+
+    test('the least size of an increase is told at the price the review shows, not at that of its other quote',
       async () => {
         jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
-        let price = '100000';
+        let price = '101000';
         jest.mocked(waitForHyperliquidBookPrice).mockImplementation(() => Promise.resolve({ price }));
         jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => {
           const isLeast = originAmount === '18.5';
-          price = '101000';
+          price = '100000';
           return Promise.resolve({
             size: isLeast ? '0.00133' : '0.00143', orderValue: '135', marginRequired: '13.5', estimatedFees: fees,
             swapDeposit: {
@@ -1475,13 +1665,13 @@ describe('opening from a total spending budget', () => {
 
     test('the leverage estimate of an increase is of the coin the swap delivers, never of the token', async () => {
       jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
-      jest.mocked(perpsEstimatePosition).mockResolvedValue({
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => Promise.resolve({
         size: '0.00143', orderValue: '143', marginRequired: '14.3', estimatedFees: fees,
         swapDeposit: {
-          source: 'nearIntents', amountIn: '19.5', amountOut: '14.6', minAmountOut: '14.3',
+          source: 'nearIntents', amountIn: originAmount!, amountOut: '14.6', minAmountOut: '14.3',
           originAsset: 'nep141:ton', destinationAsset: 'usdc',
         },
-      });
+      }));
 
       await perpsGetLeverageEstimate(account, {
         ...draft, editing: true, amount: '120', depositFrom: order.depositFrom,
@@ -1496,9 +1686,9 @@ describe('opening from a total spending budget', () => {
 
     test('an increase whose least delivery adds too little is refused with the collateral that adds enough',
       async () => {
-        // The deposit credits $0.50, which at 10x buys $5 of the coin: an order has to be of $10, so the least
-        // addition is $1. That takes 1.3334 GRAM past the 0.5 GRAM the swap keeps, and of the 20 GRAM that $20 of
-        // DUST buy, 1.8334 GRAM cost $1.84: the collateral to ask for is $101.84.
+        // The deposit of 18.5 GRAM credits $0.50, which at 10x buys $5 of the coin: an order has to be of $10, so the
+        // least addition is $1. That takes 37 GRAM past the 0.5 GRAM the swap keeps, and of the 19 GRAM that $20 of
+        // DUST buy at the least, 37.5 GRAM cost $39.48: the collateral to ask for is $139.48.
         jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
         jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => Promise.resolve({
           size: '0.00005', orderValue: '5', marginRequired: '0.5', estimatedFees: fees,
@@ -1512,19 +1702,350 @@ describe('opening from a total spending budget', () => {
           ...draft, editing: true, amount: '120', depositFrom: order.depositFrom,
         }).catch((err) => err);
 
-        expect(refusal).toMatchObject({ message: 'PerpsAmountTooSmall', minimumAmount: '101.84' });
+        expect(refusal).toMatchObject({ message: 'PerpsAmountTooSmall', minimumAmount: '139.48' });
       });
 
-    test('the form previews the order at the quoted delivery alone', async () => {
+    test('the form checks the least delivery once and previews the order at the quoted one', async () => {
       const preview = await perpsPreviewOpen(account, order);
 
-      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(1);
-      expect(perpsQuoteOpenBudget).toHaveBeenCalledWith(expect.objectContaining({ amount: '19.5' }));
+      const getQuotedAmounts = () => jest.mocked(perpsQuoteOpenBudget).mock.calls.map(([{ amount }]) => amount);
+      expect(getQuotedAmounts()).toEqual(['18.5', '19.5']);
       expect(preview).toMatchObject({
         spendBudget: '20', swapDeposit: { amountIn: '19.5' }, route: { amountIn: '1000' },
         openPayment: { amount: '1000' },
       });
       expect(preview.route!.minimum).toBeUndefined();
+
+      // $20 opens an order at the least delivery, so $25 does too, while $19 is yet to be checked
+      jest.mocked(perpsQuoteOpenBudget).mockClear();
+      await perpsPreviewOpen(account, { ...order, amount: '25' });
+      expect(getQuotedAmounts()).toEqual(['19.5']);
+      await perpsPreviewOpen(account, { ...order, amount: '19' });
+      expect(getQuotedAmounts()).toEqual(['19.5', '18.5', '19.5']);
+    });
+
+    test('the form refuses what the review refuses, and both take the minimum the form shows', async () => {
+      // A dollar buys 1.33 GRAM and no less than 1.200325, of which the swap keeps 0.5 GRAM. A GRAM credits 0.7425
+      // USDC, so 10.527931 USDC take 14.18 GRAM. With the reserve and the fee they cost $11.05 at the quoted delivery
+      // and $12.24 at the least one.
+      const { tokenId, decimals } = TON_USDT_MAINNET;
+      transfer.mockResolvedValue({ explainedFee: { fullFee: { nativeSum: 10_000_000n } } } as any);
+      jest.mocked(futuresRouteOrderEstimate).mockImplementation((_, { fromAmount }) => {
+        const toAmount = Big(fromAmount).times('1.33');
+        const toMinAmount = Big(fromAmount).times('1.200325');
+        return Promise.resolve({
+          ...route, expiresAt: Date.now() + 120_000, fromAmount,
+          toAmount: toAmount.toFixed(), toMinAmount: toMinAmount.toFixed(),
+          spendAmount: toAmount.minus('0.5').toFixed(), spendMinAmount: toMinAmount.minus('0.5').toFixed(),
+        });
+      });
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ amount }) => {
+        const credit = Big(amount).times('0.7425');
+        return Promise.resolve({
+          depositAmount: credit.toFixed(6), orderMargin: credit.div('1.0527931').toFixed(6), minimumCredit: '10.527931',
+        });
+      });
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ orderMargin }) => Promise.resolve({
+        ...(Big(orderMargin!).gt('10.5')
+          ? { size: '0.00022', orderValue: '22', marginRequired: '11' }
+          : { size: '0.0002', orderValue: '20', marginRequired: '10' }),
+        estimatedFees: { ...fees, trading: '0.0293' },
+      }));
+      const usdt = { tokenId, symbol: 'USDT', blockchain: 'ton', decimals, priceUsd: 1 };
+      const open = { ...order, depositFrom: usdt };
+      const refusal = { message: 'PerpsAmountTooSmall', minimumAmount: '12.24' };
+
+      for (const amount of ['12', '5']) {
+        await expect(perpsPreviewOpen(account, { ...open, amount })).rejects.toMatchObject(refusal);
+        await expect(perpsPrepareOrder(account, { ...open, amount })).rejects.toMatchObject(refusal);
+      }
+      await expect(perpsPreviewOpen(account, { ...open, amount: '12.24' })).resolves.toMatchObject({
+        orderSize: '0.00022',
+      });
+      await expect(perpsPrepareOrder(account, { ...open, amount: '12.24' })).resolves.toMatchObject({
+        orderSize: '0.00022', route: { minimum: { orderSize: '0.0002' } },
+      });
+    });
+
+    test.each([
+      ['more than the quoted delivery', '14.4'],
+      ['less than the slippage takes of it', '13.48'],
+      ['almost all of the quoted delivery', '14.2'],
+    ])('a review whose least delivery credits %s asks for it again, three times at most', async (_, depositAmount) => {
+      // 18.5 of the 19.5 GRAM are worth 13.570511 of the 14.304052 USDC, give or take 0.5%. The deposit costs $0.32 of
+      // the $14.625 the coin is worth, and the least one may credit 1/19.5 of that less
+      const quoteBudget = jest.mocked(perpsQuoteOpenBudget).getMockImplementation()!;
+      let movedCount = 2;
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation((request) => (request.amount === '18.5' && movedCount-- > 0
+        ? Promise.resolve({ depositAmount, orderMargin: '12.8', minimumCredit: '10.527931' })
+        : quoteBudget(request)));
+
+      await expect(perpsPrepareOrder(account, order)).resolves.toMatchObject({
+        route: { minimum: { depositAmount: '13.570511' } },
+      });
+
+      movedCount = 3;
+      await expect(perpsPrepareOrder(account, order))
+        .rejects.toMatchObject({ message: 'PerpsRouteUnavailable', symbol: 'DUST' });
+    });
+
+    test('a review takes the fixed cost of a deposit, which weighs more in the least one', async () => {
+      // Of each deposit $5 go to its cost, as a gas spike makes it: 12.25 USDC of 23 GRAM and 11.5 of 22
+      jest.mocked(futuresRouteOrderEstimate).mockResolvedValue({
+        ...route, spendAmount: '23', spendMinAmount: '22', expiresAt: Date.now() + 120_000,
+      });
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ amount }) => {
+        const credit = Big(amount).times(gram.priceUsd).minus(5).toFixed();
+        return Promise.resolve({ depositAmount: credit, orderMargin: '10.7', minimumCredit: '10.527931' });
+      });
+      jest.mocked(perpsEstimatePosition).mockResolvedValue({
+        size: '0.00021', orderValue: '21', marginRequired: '10.5', estimatedFees: fees,
+      });
+
+      await expect(perpsPrepareOrder(account, order)).resolves.toMatchObject({
+        paymentAmount: '12.25', route: { minimum: { depositAmount: '11.5' } },
+      });
+      expect(perpsQuoteOpenBudget).toHaveBeenCalledTimes(2);
+    });
+
+    test('a large order gets no more room for the cost of its deposit than a fixed cost takes', async () => {
+      // 18500 of the 19500 GRAM make 12950 of the 13650 USDC. A deposit that costs $975 of the coin's $14625 lets the
+      // least one credit 65 USDC less, not 115
+      jest.mocked(futuresRouteOrderEstimate).mockResolvedValue({
+        ...route, spendAmount: '19500', spendMinAmount: '18500', expiresAt: Date.now() + 120_000,
+      });
+      let leastCredit = '12890';
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation(({ amount }) => Promise.resolve({
+        depositAmount: amount === '19500' ? '13650' : leastCredit, orderMargin: '12500', minimumCredit: '10.527931',
+      }));
+      jest.mocked(perpsEstimatePosition).mockResolvedValue({
+        size: '0.25', orderValue: '25000', marginRequired: '12500', estimatedFees: fees,
+      });
+
+      await expect(perpsPrepareOrder(account, order)).resolves.toMatchObject({
+        route: { minimum: { depositAmount: '12890' } },
+      });
+      leastCredit = '12880';
+      await expect(perpsPrepareOrder(account, order)).rejects.toThrow('PerpsRouteUnavailable');
+    });
+
+    test('the form asks for the least delivery again once the review refused it', async () => {
+      await perpsPreviewOpen(account, order);
+      const quoteBudget = jest.mocked(perpsQuoteOpenBudget).getMockImplementation()!;
+      jest.mocked(perpsQuoteOpenBudget).mockImplementation((request) => (request.amount === '18.5'
+        ? Promise.resolve({ depositAmount: '10', orderMargin: '9.4', minimumCredit: '10.527931' })
+        : quoteBudget(request)));
+
+      await expect(perpsPrepareOrder(account, order)).rejects.toThrow('PerpsAmountTooSmall');
+      await expect(perpsPreviewOpen(account, order)).rejects.toThrow('PerpsAmountTooSmall');
+    });
+
+    // $1 buys 1.33 GRAM and no less than 1.200325, of which the swap keeps 0.5. A GRAM credits 0.7425 USDC, and each
+    // deposit costs 0.05 USDC more.
+    function mockIncrease() {
+      const getCredit = (amount: string) => Big(amount).times('0.7425').minus('0.05').round(6, Big.roundDown);
+      jest.mocked(futuresRouteOrderEstimate).mockImplementation((_, { fromAmount }) => {
+        const dollars = Big(fromAmount).times('0.02');
+        const [toAmount, toMinAmount] = ['1.33', '1.200325'].map((rate) => dollars.times(rate).round(9, Big.roundDown));
+        return Promise.resolve({
+          ...route, expiresAt: Date.now() + 120_000, fromAmount,
+          toAmount: toAmount.toFixed(), toMinAmount: toMinAmount.toFixed(),
+          spendAmount: toAmount.minus('0.5').toFixed(), spendMinAmount: toMinAmount.minus('0.5').toFixed(),
+        });
+      });
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => {
+        const credit = getCredit(originAmount!);
+        const size = credit.times(10).div(100000).round(5, Big.roundDown);
+        return Promise.resolve({
+          size: size.toFixed(), orderValue: size.times(100000).toFixed(), marginRequired: size.times(10000).toFixed(),
+          estimatedFees: fees,
+          swapDeposit: {
+            source: 'nearIntents', amountIn: originAmount!, amountOut: credit.plus('0.01').toFixed(),
+            minAmountOut: credit.toFixed(), originAsset: 'nep141:ton', destinationAsset: 'usdc',
+          },
+        });
+      });
+    }
+
+    test('the minimum the form shows for an increase is enough for the form and the review', async () => {
+      mockIncrease();
+      // The position has $8.50 of margin, and an increase has to bring it to $10. A credit of 1.5 USDC takes 2.0876
+      // GRAM, and with the reserve they cost $2.16 at the least delivery.
+      jest.mocked(perpsGetPositions).mockResolvedValue(
+        state([{ ...position, marginUsed: '8.5', unrealizedPnl: '0' }]) as any,
+      );
+      const increase = { ...draft, editing: true, depositFrom: order.depositFrom };
+
+      for (const amount of ['9.5', '10.5']) {
+        const refusal = await perpsPreviewOrder(account, { ...increase, amount }).catch((err) => err);
+        expect(refusal).toMatchObject({ message: 'PerpsAmountTooSmall' });
+        const { minimumAmount } = refusal;
+        expect(Number(minimumAmount)).toBeGreaterThanOrEqual(10.66);
+        expect(Number(minimumAmount)).toBeLessThan(10.8);
+        await expect(perpsPreviewOrder(account, { ...increase, amount: minimumAmount }))
+          .resolves.toMatchObject({ kind: 'increase' });
+        await expect(perpsPrepareOrder(account, { ...increase, amount: minimumAmount }))
+          .resolves.toMatchObject({ kind: 'increase' });
+      }
+    });
+
+    describe('whose least delivery has no quote', () => {
+      const getQuotedAmounts = () => [
+        ...jest.mocked(perpsQuoteOpenBudget).mock.calls.map(([{ amount }]) => amount),
+        ...jest.mocked(perpsEstimatePosition).mock.calls.flatMap(([{ originAmount }]) => originAmount ?? []),
+      ];
+      const increase = { ...draft, editing: true, amount: '120', depositFrom: order.depositFrom };
+
+      function mockLeast(answer: () => Promise<any>) {
+        const quoteBudget = jest.mocked(perpsQuoteOpenBudget).getMockImplementation()!;
+        jest.mocked(perpsQuoteOpenBudget).mockImplementation((request) => (
+          request.amount === '18.5' ? answer() : quoteBudget(request)
+        ));
+      }
+
+      function mockLeastIncrease(answer: () => Promise<any>) {
+        jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+        jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => (originAmount === '18.5'
+          ? answer() : Promise.resolve({
+            size: '0.00143', orderValue: '143', marginRequired: '14.3', estimatedFees: fees,
+            swapDeposit: {
+              source: 'nearIntents', amountIn: '19.5', amountOut: '14.6', minAmountOut: '14.3',
+              originAsset: 'nep141:ton', destinationAsset: 'usdc',
+            },
+          })));
+      }
+
+      test.each([
+        ['an open', mockLeast, () => perpsPreviewOpen(account, order), () => perpsPrepareOrder(account, order)],
+        ['an increase', mockLeastIncrease, () => perpsPreviewOrder(account, increase),
+          () => perpsPrepareOrder(account, increase)],
+      ])('the form goes on with %s at the quoted one, asks no more and leaves the refusal to the review',
+        async (_, mock, preview, review) => {
+          mock(() => Promise.resolve({ error: 'PerpsRouteUnavailable' }));
+
+          for (let i = 0; i < 3; i++) await expect(preview()).resolves.toMatchObject({ route: { amountIn: '1000' } });
+          expect(getQuotedAmounts().filter((amount) => amount === '18.5')).toHaveLength(1);
+          await expect(review()).rejects.toThrow('PerpsRouteUnavailable');
+        });
+
+      test('the form waits for a hung one once, for three seconds at most', async () => {
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+        try {
+          mockLeast(() => new Promise(() => {}));
+          const first = perpsPreviewOpen(account, order);
+          await jest.advanceTimersByTimeAsync(3_000);
+          await expect(first).resolves.toMatchObject({ spendBudget: '20' });
+          await expect(perpsPreviewOpen(account, { ...order, amount: '19' })).resolves.toMatchObject({
+            spendBudget: '19',
+          });
+          expect(getQuotedAmounts()).toEqual(['18.5', '19.5', '19.5']);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      test('the form keeps the refusal of a slow one for the same and smaller amounts, for 30 seconds', async () => {
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+        try {
+          mockLeast(() => new Promise((resolve) => {
+            setTimeout(resolve, 4_000, { depositAmount: '10', orderMargin: '9.4', minimumCredit: '10.527931' });
+          }));
+          const preview = async (amount: string) => {
+            const result = perpsPreviewOpen(account, { ...order, amount }).then(() => 'accepted', (err) => err.message);
+            await jest.advanceTimersByTimeAsync(4_000);
+            return [await result, getQuotedAmounts().filter((quoted) => quoted === '18.5').length];
+          };
+
+          await expect(preview('20')).resolves.toEqual(['accepted', 1]);
+          await expect(preview('20')).resolves.toEqual(['PerpsAmountTooSmall', 1]);
+          await expect(preview('19')).resolves.toEqual(['PerpsAmountTooSmall', 1]);
+          await expect(preview('21')).resolves.toEqual(['accepted', 2]);
+          await jest.advanceTimersByTimeAsync(26_000);
+          await expect(preview('21')).resolves.toEqual(['accepted', 3]);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      test.each([
+        ['account', () => perpsPreviewOpen('1-mainnet', order)],
+        ['token', () => perpsPreviewOpen(account, {
+          ...order, depositFrom: { ...order.depositFrom, tokenId: 'ton:EQOTHER' },
+        })],
+        ['leverage', () => {
+          jest.mocked(perpsEstimatePosition)
+            .mockResolvedValueOnce({ size: '0.00038', orderValue: '38', marginRequired: '12.67', estimatedFees: fees })
+            .mockResolvedValueOnce({ size: '0.0004', orderValue: '40', marginRequired: '13.34', estimatedFees: fees });
+          return perpsPreviewOpen(account, { ...order, leverage: 3 });
+        }],
+        ['start of the SDK', () => {
+          destroyPerpsTrading();
+          return perpsPreviewOpen(account, order);
+        }],
+      ])('the form asks for it again for another %s', async (_, preview) => {
+        await perpsPreviewOpen(account, order);
+        await preview();
+
+        expect(getQuotedAmounts().filter((amount) => amount === '18.5')).toHaveLength(2);
+      });
+
+      test('the form asks for it again once the collateral of the position changes', async () => {
+        mockLeastIncrease(() => Promise.resolve({ error: 'PerpsOrderTooSmall' }));
+        await expect(perpsPreviewOrder(account, increase)).rejects.toThrow('PerpsOrderTooSmall');
+        jest.mocked(perpsGetPositions).mockResolvedValue(
+          state([{ ...position, marginUsed: '120' }]) as any,
+        );
+        await perpsGetSnapshot(account);
+        await expect(perpsPreviewOrder(account, { ...increase, amount: '130' })).rejects.toThrow('PerpsOrderTooSmall');
+
+        expect(getQuotedAmounts()).toEqual(['18.5', '18.5']);
+      });
+    });
+
+    test.each([
+      'PerpsOrderTooSmall', 'PerpsOrderSizeRounding', 'Too small amount',
+    ])('the form refuses an increase whose least delivery is answered with "%s"', async (error) => {
+      jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+      jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => Promise.resolve(
+        originAmount === '18.5' ? { error } : {
+          size: '0.00012', orderValue: '12', marginRequired: '1.2', estimatedFees: fees,
+          swapDeposit: {
+            source: 'nearIntents', amountIn: '19.5', amountOut: '1.3', minAmountOut: '1.2',
+            originAsset: 'nep141:ton', destinationAsset: 'usdc',
+          },
+        },
+      ));
+
+      await expect(perpsPreviewOrder(account, {
+        ...draft, editing: true, amount: '120', depositFrom: order.depositFrom,
+      })).rejects.toThrow(error);
+    });
+
+    test('previews in flight together check the least delivery once', async () => {
+      await Promise.all(['20', '21', '22'].map((amount) => perpsPreviewOpen(account, { ...order, amount })));
+
+      const amounts = jest.mocked(perpsQuoteOpenBudget).mock.calls.map(([{ amount }]) => amount);
+      expect(amounts).toEqual(['18.5', '19.5', '19.5', '19.5']);
+    });
+
+    test('a preview that ends after the review refused its amount does not vouch for it', async () => {
+      const quoteBudget = jest.mocked(perpsQuoteOpenBudget).getMockImplementation()!;
+      const isAsked = new Deferred();
+      const least = new Deferred<any>();
+      jest.mocked(perpsQuoteOpenBudget).mockImplementationOnce(() => {
+        isAsked.resolve();
+        return least.promise;
+      }).mockImplementation((request) => (request.amount === '18.5'
+        ? Promise.resolve({ depositAmount: '10', orderMargin: '9.4', minimumCredit: '10.527931' })
+        : quoteBudget(request)));
+
+      const early = perpsPreviewOpen(account, order);
+      await isAsked.promise;
+      await expect(perpsPrepareOrder(account, order)).rejects.toThrow('PerpsAmountTooSmall');
+      least.resolve({ depositAmount: '13.570511', orderMargin: '12.889999', minimumCredit: '10.527931' });
+      await early;
+
+      await expect(perpsPreviewOpen(account, order)).rejects.toThrow('PerpsAmountTooSmall');
     });
 
     test('an amount whose least delivery opens no order is refused before anything swaps', async () => {
@@ -1589,11 +2110,11 @@ describe('opening from a total spending budget', () => {
       test('an increase whose token came without a price takes it from the wallet', async () => {
         jest.mocked(getTokenById).mockReturnValue({ priceUsd: 0.5 } as any);
         jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
-        jest.mocked(perpsEstimatePosition).mockImplementation(({ from }) => Promise.resolve(from === tokenId
-          ? { error: 'PerpsRouteUnavailable' } : {
+        jest.mocked(perpsEstimatePosition).mockImplementation(({ from, originAmount }) => Promise.resolve(
+          from === tokenId ? { error: 'PerpsRouteUnavailable' } : {
             size: '0.00143', orderValue: '143', marginRequired: '14.3', estimatedFees: fees,
             swapDeposit: {
-              source: 'nearIntents', amountIn: '19.5', amountOut: '14.6', minAmountOut: '14.3',
+              source: 'nearIntents', amountIn: originAmount!, amountOut: '14.6', minAmountOut: '14.3',
               originAsset: 'nep141:ton', destinationAsset: 'usdc',
             },
           }));
@@ -6533,9 +7054,55 @@ test('one authorization pays the firm origin quote into unified Futures without 
     getConfig.mockResolvedValueOnce({ ...config, perpsRegionAccess: 'close_only' });
     await expect(perpsSubmitBalanceDeposit(account, 'token', disabled.id!)).rejects.toThrow('PerpsUnavailable');
     expect(submit).not.toHaveBeenCalled();
+    // The address was paid or retired while the review stayed open
+    const stale = await prepare(true);
+    const { assertNearIntentsDepositIntegrity: realCheck } = jest.requireActual<
+      typeof import('../common/nearIntentsDeposit')
+    >('../common/nearIntentsDeposit');
+    jest.mocked(assertNearIntentsDepositIntegrity).mockImplementationOnce(realCheck);
+    const deadline = new Date(Date.now() + 60_000).toISOString();
+    const paidStatus = {
+      status: 'SUCCESS',
+      quoteResponse: {
+        quoteRequest: {
+          dry: false, originAsset: 'nep141:ton.omft.near', depositType: 'ORIGIN_CHAIN', deadline,
+          destinationAsset: '1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054',
+          recipient: WALLET, recipientType: 'DESTINATION_CHAIN', refundTo: fromAddress, refundType: 'ORIGIN_CHAIN',
+        },
+        quote: {
+          depositAddress: 'funding-address', depositMemo: 'funding-memo', amountIn: '2100000000',
+          minAmountOut: '500000000', deadline,
+        },
+      },
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn((url: Parameters<typeof fetch>[0]) => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(new URL(url instanceof URL ? url.href : url as string).pathname === '/v0/status'
+        ? paidStatus
+        : [{ assetId: 'nep141:ton.omft.near', blockchain: 'ton' }]),
+    } as Response));
+    try {
+      await expect(perpsSubmitBalanceDeposit(account, 'token', stale.id!)).rejects.toThrow('PerpsReviewChanged');
+      // The same answer, still unpaid, is what lets a payment through
+      paidStatus.status = 'PENDING_DEPOSIT';
+      await expect(realCheck(
+        { depositAddress: 'funding-address', depositMemo: 'funding-memo' },
+        {
+          recipient: WALLET, minCredit: '5',
+          origin: { chain: 'ton', refundTo: fromAddress, amountIn: 2_100_000_000n },
+        },
+      )).resolves.toBe(Date.parse(deadline));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    expect(submit).not.toHaveBeenCalled();
     const ready = await prepare(true);
+    const checksBeforeSubmit = jest.mocked(assertNearIntentsDepositIntegrity).mock.calls.length;
     await expect(perpsSubmitBalanceDeposit(account, 'token', ready.id!))
       .resolves.toEqual({ mfaRequestHash: 'telegram-request' });
+    expect(assertNearIntentsDepositIntegrity).toHaveBeenCalledTimes(checksBeforeSubmit + 1);
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({
       accountId: account, enclaveToken: 'token', amount: 2_100_000_000n, isAmountExact: true, fee: 10_000_000n,
       providerPayment: expect.objectContaining({ address: WALLET, mfaRefill }),

@@ -1,7 +1,7 @@
 import type { ApiChain, ApiNetwork } from '../api/types';
 
 import { getChainConfig, getSupportedChains } from './chain';
-import { isTonChainDns } from './dns';
+import { isDomainOfService, isEnsDomainPrefix } from './dns';
 
 export function isValidAddress(address: string, chain: ApiChain, allowPrefix?: boolean) {
   if (!address) {
@@ -11,12 +11,22 @@ export function isValidAddress(address: string, chain: ApiChain, allowPrefix?: b
   return config[allowPrefix ? 'addressPrefixRegex' : 'addressRegex'].test(address);
 }
 
-export function isValidAddressOrDomain(address: string, chain: ApiChain, allowPrefix?: boolean) {
-  return isValidAddress(address, chain, allowPrefix) || isValidDomain(address, chain);
+/** Whether the text looks like a domain that resolves to an address of the chain */
+export function isValidDomain(domain: string, chain: ApiChain) {
+  const { domainService } = getChainConfig(chain);
+
+  return domainService !== undefined && isDomainOfService(domain, domainService);
 }
 
-export function isValidDomain(domain: string, chain: ApiChain) {
-  return getChainConfig(chain).isDnsSupported && isTonChainDns(domain);
+export function isValidAddressOrDomain(address: string, chain: ApiChain) {
+  return isValidAddress(address, chain) || isValidDomain(address, chain);
+}
+
+/** Whether the text can become an address or a domain of the chain as the user types on */
+export function canBecomeAddressOrDomain(text: string, chain: ApiChain) {
+  // The start of a TON domain fits the format of TON addresses, so only ENS needs a check of its own
+  return isValidAddress(text, chain, true)
+    || (getChainConfig(chain).domainService === 'ens' && isEnsDomainPrefix(text));
 }
 
 export function normalizeTypedAddress(text: string, chain: ApiChain, network: ApiNetwork) {
@@ -52,7 +62,8 @@ export function getPreferredChainForAddress(
   matchingChain: ApiChain,
   preferredChain: ApiChain,
 ): ApiChain {
-  return getAddressFormat(matchingChain) === getAddressFormat(preferredChain) && isValidAddress(address, preferredChain)
+  return getAddressFormat(matchingChain) === getAddressFormat(preferredChain)
+    && isValidAddressOrDomain(address, preferredChain)
     ? preferredChain
     : matchingChain;
 }

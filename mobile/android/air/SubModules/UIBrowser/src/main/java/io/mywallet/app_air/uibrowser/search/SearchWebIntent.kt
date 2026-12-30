@@ -111,7 +111,8 @@ internal object SearchWebIntent {
         supportedChains: List<MBlockchain> = MBlockchain.supportedChains
     ): SearchWebsite? {
         val text = rawText.trim()
+        val domain = text.lowercase()
         return SearchLinks.website(text)
-            ?.takeUnless { supportedChains.any { it.isValidDNS(text) } }
+            ?.takeUnless { supportedChains.any { it.isValidDNS(domain) } }
     }
 }

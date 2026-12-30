@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Wallet 1",
+    "addressByChain": { "ton": "EQDwB8YlfqX_bYO4cGGSkIJYUcgqlij6fhuEwEAhLAppLbEV" },
+    "accentColorIndex": 0
+  },
+  {
+    "name": "Wallet 2",
+    "addressByChain": {
+      "ethereum": "0x30620246574d552cbf65b43a0769a486e025b8a3",
+      "arbitrum": "0x30620246574d552cbf65b43a0769a486e025b8a3",
+      "polygon": "0x30620246574d552cbf65b43a0769a486e025b8a3"
+    },
+    "accentColorIndex": 1
+  },
+  {
+    "name": "Wallet 3",
+    "addressByChain": { "ton": "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K" },
+    "accentColorIndex": 2
+  },
+  {
+    "name": "Wallet 4",
+    "addressByChain": { "ton": "UQCz4NlftqOJlDZFerutRjy8bpDuNkLuLFn9pHsnK-mfXrux" },
+    "accentColorIndex": 3
+  }
+]

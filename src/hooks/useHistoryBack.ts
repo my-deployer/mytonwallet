@@ -265,10 +265,8 @@ export default function useHistoryBack({
     if (IS_IOS) return undefined;
 
     isFirstRender.current = false;
-    return () => {
-      if (!isActive || wasReplaced.current) return;
-      processBack();
-    };
+    // By then it may have been activated, or closed, since this effect ran
+    return () => processBack();
   });
 
   useSyncEffect(([prevIsActive]) => {

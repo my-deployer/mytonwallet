@@ -10,11 +10,15 @@ import { setIsAppFocused } from '../../../util/focusAwareDelay';
 import { logDebugError } from '../../../util/logs';
 import * as randomModule from '../../../util/random';
 import { toRawAddress } from './util/tonCore';
+import { makeMockTransactionActivity } from '../../../../tests/mocks';
+import { sentActivities } from '../../common/activities/activityEvents';
 import { callBackendGet } from '../../common/backend';
+import { BalanceStream } from '../../common/websocket/balanceStream';
 import { MINUTE, SEC } from '../../constants';
 import { getCurrentStorage } from '../../storages';
 import { fetchActions, fetchPendingActions } from './toncenter/actions';
 import { getToncenterSocket } from './toncenter/socket';
+import { fetchTrace } from './toncenter/traces';
 import { fetchDomains } from './domains';
 import { createTonNftSync, getNftUpdates, streamAllAccountNfts } from './nfts';
 import { setupActivePolling, setupNftPolling } from './polling';
@@ -61,6 +65,7 @@ jest.mock('./toncenter/socket', () => ({
   getToncenterSocket: jest.fn(),
 }));
 
+jest.mock('./toncenter/traces', () => ({ fetchTrace: jest.fn(() => Promise.resolve({})) }));
 jest.mock('./toncenter/actions', () => ({
   fetchActions: jest.fn(),
   fetchPendingActions: jest.fn(),
@@ -92,6 +97,7 @@ jest.mock('../../storages', () => ({
 jest.mock('../../common/websocket/balanceStream', () => ({
   BalanceStream: jest.fn(() => ({
     start: jest.fn(), destroy: jest.fn(), onUpdate: jest.fn(() => jest.fn()), onLoadingChange: jest.fn(),
+    markWalletActiveAndForcePoll: jest.fn(),
   })),
 }));
 jest.mock('./richActivityStream', () => ({
@@ -442,6 +448,36 @@ describe('TON domain polling', () => {
       }],
     });
   }
+
+  it('looks for a sent transaction, and reads the balances once it is one the socket has missed', async () => {
+    start(true);
+    await jest.advanceTimersByTimeAsync(10 * SEC);
+    const balanceStream = jest.mocked(BalanceStream).mock.results[0].value as jest.Mocked<BalanceStream>;
+    sentActivities.runCallbacks(ACCOUNT_ID, [
+      makeMockTransactionActivity({ tokenId: 'ton:native', externalMsgHashNorm: 'sent', status: 'pendingTrusted' }),
+    ]);
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(fetchTrace).toHaveBeenCalledTimes(1);
+    expect(fetchTrace).toHaveBeenCalledWith(expect.objectContaining({ msgHashNormalized: 'sent' }));
+    expect(balanceStream.markWalletActiveAndForcePoll).not.toHaveBeenCalled();
+
+    jest.mocked(fetchTrace).mockResolvedValueOnce(
+      { trace: { end_utime: 1 } } as Awaited<ReturnType<typeof fetchTrace>>,
+    );
+    jest.mocked(fetchActions).mockResolvedValueOnce([
+      makeMockTransactionActivity({ timestamp: 1000, externalMsgHashNorm: 'sent' }),
+    ]);
+    await jest.advanceTimersByTimeAsync(11 * SEC);
+    expect(fetchTrace).toHaveBeenCalledTimes(2);
+    // The balance gets to the HTTP API later than the activity does
+    expect(balanceStream.markWalletActiveAndForcePoll).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(3 * SEC);
+    expect(balanceStream.markWalletActiveAndForcePoll).toHaveBeenCalledTimes(1);
+
+    stop();
+    await jest.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(fetchTrace).toHaveBeenCalledTimes(2);
+  });
 
   it.each([
     { isConnected: true, isFocused: true, period: 5 * MINUTE },

@@ -18,6 +18,7 @@ export default function useSwapFormState(
   tokens: UserSwapToken[] | undefined,
   swapType: SwapType,
   isGaslessPreferred: boolean,
+  isFromMultisigWallet: boolean,
 ) {
   const {
     tokenInId,
@@ -29,10 +30,12 @@ export default function useSwapFormState(
     networkFee,
     realNetworkFee,
     priceImpact = 0,
+    rateAboveMarket = 0,
     inputSource,
     dieselStatus,
     dieselFee,
     maxAmountFromBackend,
+    pairCheck,
   } = currentSwap;
 
   const currentTokenInTokenId = tokenInId ?? INIT_SWAP_ASSETS.in.tokenId;
@@ -116,14 +119,14 @@ export default function useSwapFormState(
   const isAmountGreaterThanBalance = swapType !== SwapType.CrosschainToWallet
     && amountInBigint !== undefined && amountInBigint > balanceIn;
 
-  const canSubmit = (isDieselNotAuthorized && !isAmountGreaterThanBalance) || (
+  const canSubmit = !isFromMultisigWallet && ((isDieselNotAuthorized && !isAmountGreaterThanBalance) || (
     (amountInBigint ?? 0n) > 0n
     && (amountOutBigint ?? 0n) > 0n
     && isEnoughBalance
     && (!explainedFee.isGasless || dieselStatus === 'available' || dieselStatus === 'stars-fee')
     && !isEstimating
     && errorType === undefined
-  );
+  ));
 
   // The native token's max amount leaves room for the fee, so an amount above it also means a fee shortage
   const hasMaxAmountError = amountInBigint !== undefined && maxAmount !== undefined && amountInBigint > maxAmount;
@@ -135,7 +138,11 @@ export default function useSwapFormState(
     && dieselStatus !== 'not-authorized' && dieselStatus !== 'pending-previous';
   const hasFeeError = hasInsufficientFeeError || errorType === SwapErrorType.NotEnoughForFee;
 
+  const isPairUnavailable = Boolean(pairCheck?.isUnavailable)
+    && pairCheck?.tokenInId === tokenInId && pairCheck?.tokenOutId === tokenOutId;
+
   const isPriceImpactError = priceImpact >= MAX_PRICE_IMPACT_VALUE;
+  const hasRateWarning = isPriceImpactError || rateAboveMarket >= MAX_PRICE_IMPACT_VALUE;
   const isCrosschain = route === 'cex';
   // An exchange quotes no price impact, but a route has its own, of all its hops, whichever venue its first hop goes on
   const isPriceImpactHidden = isCrosschain && !currentSwap.swapRoute;
@@ -157,7 +164,9 @@ export default function useSwapFormState(
     isAmountGreaterThanBalance,
     hasInsufficientFeeError,
     hasFeeError,
+    isPairUnavailable,
     isPriceImpactError,
+    hasRateWarning,
     isCrosschain,
     isPriceImpactHidden,
   };

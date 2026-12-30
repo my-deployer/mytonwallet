@@ -20,6 +20,8 @@ interface OwnProps {
   baseCurrency: ApiBaseCurrency | undefined;
   currencyRates: ApiCurrencyRates | undefined;
   stakingDefault: ApiStakingState | undefined;
+  currentAccountId: string | undefined;
+  currentAccountPerpsEquity: string | undefined;
 }
 
 const EMPTY_RESULT: MultipleAccountsBalances = { balancesByAccountId: {}, totalBalance: undefined };
@@ -34,6 +36,8 @@ export function useMultipleAccountsBalances({
   baseCurrency,
   currencyRates,
   stakingDefault,
+  currentAccountId,
+  currentAccountPerpsEquity,
 }: OwnProps) {
   // Every derivation below is restricted to the accounts that are actually rendered, not to every wallet of
   // the network - a user may own many more
@@ -84,8 +88,13 @@ export function useMultipleAccountsBalances({
       stakingStatesByAccountId,
       baseCurrency,
       currencyRates,
+      currentAccountId,
+      currentAccountPerpsEquity,
     );
-  }, [accounts, byAccountId, tokenInfo, settingsByAccountId, stakingStatesByAccountId, baseCurrency, currencyRates]);
+  }, [
+    accounts, byAccountId, tokenInfo, settingsByAccountId, stakingStatesByAccountId, baseCurrency, currencyRates,
+    currentAccountId, currentAccountPerpsEquity,
+  ]);
 
   return { ...balances, addressLineChainsByAccountId };
 }

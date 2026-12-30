@@ -25,6 +25,8 @@ struct AppTabAddon: Sendable {
     let makeRegistration: @MainActor @Sendable () -> AppTabRegistration
     let menuDescription: @MainActor @Sendable () -> String
     let menuIcon: @MainActor @Sendable () -> UIImage
+    /// A TGS animation of the icon, played each time the tab's row in the menu is highlighted
+    let menuAnimationName: String?
     /// The tab takes its default place after the first of these the order has
     let placedAfter: [AppTabId]
     let isEnabled: @MainActor @Sendable () -> Bool

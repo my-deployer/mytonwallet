@@ -33,6 +33,8 @@ import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import java.lang.ref.WeakReference
@@ -47,30 +49,18 @@ class LedgerAddNetworksVC(
     private val importedChain: MBlockchain,
     private val accountIds: List<String>,
     private val onFinish: (viewController: WViewController) -> Unit
-) : WViewController(context) {
+) : WViewController(context),
+    WalletCore.EventObserver {
     @Suppress("ktlint:standard:property-naming")
     override val TAG = "LedgerAddNetworks"
 
     override val shouldDisplayBottomBar = !WGlobalStorage.isGradientNavigationBarActive()
     override val isContentWidthCapped = true
 
+    private val addedTargets = mutableSetOf<Pair<MBlockchain, String>>()
+
     /** One row per chain and account, which names the account when there are several */
-    private val rows = MBlockchain.ledgerChains
-        .filter { it != importedChain }
-        .flatMap { chain -> accountIds.map { accountId -> chain to accountId } }
-        .let { targets ->
-            targets.mapIndexed { i, (chain, accountId) ->
-                NetworkRowView(
-                    context,
-                    chain,
-                    accountId,
-                    accountName = AccountStore.accountById(accountId)?.name
-                        ?.takeIf { accountIds.size > 1 },
-                    isFirst = i == 0,
-                    isLast = i == targets.lastIndex
-                ) { addChain(chain, accountId) }
-            }
-        }
+    private var rows = emptyList<NetworkRowView>()
 
     private val hintLabel = WLabel(context).apply {
         setStyle(14f)
@@ -83,8 +73,30 @@ class LedgerAddNetworksVC(
     private val rowsView = LinearLayout(context).apply {
         id = View.generateViewId()
         orientation = LinearLayout.VERTICAL
+    }
+
+    /** Lists the chains the backend lets the user add now, and those already added */
+    private fun updateRows() {
+        val targets = (MBlockchain.ledgerChains + addedTargets.map { it.first }).distinct()
+            .filter { it != importedChain }
+            .flatMap { chain -> accountIds.map { accountId -> chain to accountId } }
+            .filter { it in addedTargets || it.first in MBlockchain.ledgerChains }
+        if (targets == rows.map { it.chain to it.accountId }) return
+        rows = targets.mapIndexed { i, target ->
+            val (chain, accountId) = target
+            NetworkRowView(
+                context,
+                chain,
+                accountId,
+                accountName = AccountStore.accountById(accountId)?.name
+                    ?.takeIf { accountIds.size > 1 },
+                isFirst = i == 0,
+                isLast = i == targets.lastIndex
+            ) { addChain(chain, accountId) }.apply { isAdded = target in addedTargets }
+        }
+        rowsView.removeAllViews()
         rows.forEach {
-            addView(
+            rowsView.addView(
                 it,
                 LinearLayout.LayoutParams(MATCH_PARENT, if (it.hasSubtitle) 64.dp else 56.dp)
             )
@@ -132,6 +144,7 @@ class LedgerAddNetworksVC(
 
         setNavTitle(LocaleController.getString("Add more networks?"))
         setupNavBar(true)
+        updateRows()
 
         view.addView(
             scrollView,
@@ -165,6 +178,16 @@ class LedgerAddNetworksVC(
         }
         updateInsets()
         updateTheme()
+        WalletCore.registerObserver(this)
+    }
+
+    override fun onDestroy() {
+        WalletCore.unregisterObserver(this)
+        super.onDestroy()
+    }
+
+    override fun onWalletEvent(walletEvent: WalletEvent) {
+        if (walletEvent == WalletEvent.ConfigReceived) updateRows()
     }
 
     override fun insetsUpdated() {
@@ -213,11 +236,14 @@ class LedgerAddNetworksVC(
     }
 
     private fun addChain(chain: MBlockchain, accountId: String) {
+        if (chain !in MBlockchain.ledgerChains) return
         push(
             LedgerConnectVC(
                 context,
                 LedgerConnectVC.Mode.AddChain(accountId, chain) {
+                    addedTargets += chain to accountId
                     rows.find { it.chain == chain && it.accountId == accountId }?.isAdded = true
+                    updateRows()
                     navigationController?.pop()
                 }
             )

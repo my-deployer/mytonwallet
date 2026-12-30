@@ -2010,7 +2010,9 @@ describe('a Near Intents deposit', () => {
   });
 
   /** 1Click's `/status` answer for the build's deposit address, as the real check reads it */
-  function mockOneClick(deadline: string, change?: (quoteRequest: Record<string, unknown>) => void) {
+  function mockOneClick(
+    deadline: string, change?: (quoteRequest: Record<string, unknown>) => void, onStatusRead?: NoneToVoidFunction,
+  ) {
     const { assertNearIntentsDepositIntegrity: realCheck } = jest.requireActual<
       typeof import('../common/nearIntentsDeposit')
     >('../common/nearIntentsDeposit');
@@ -2019,7 +2021,7 @@ describe('a Near Intents deposit', () => {
       dry: false, originAsset: 'nep141:eth.omft.near', depositType: 'ORIGIN_CHAIN',
       destinationAsset: '1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054',
       recipient: request.address, recipientType: 'DESTINATION_CHAIN',
-      refundTo: request.address, refundType: 'ORIGIN_CHAIN',
+      refundTo: request.address, refundType: 'ORIGIN_CHAIN', deadline,
     };
     change?.(quoteRequest);
     const status = {
@@ -2035,9 +2037,13 @@ describe('a Near Intents deposit', () => {
     global.fetch = jest.fn((url: Parameters<typeof fetch>[0]) => Promise.resolve({
       ok: true,
       status: 200,
-      json: () => Promise.resolve(new URL(url instanceof URL ? url.href : url as string).pathname === '/v0/status'
-        ? status
-        : tokens),
+      json: () => {
+        if (new URL(url instanceof URL ? url.href : url as string).pathname !== '/v0/status') {
+          return Promise.resolve(tokens);
+        }
+        onStatusRead?.();
+        return Promise.resolve(status);
+      },
     } as Response));
   }
 
@@ -2063,6 +2069,26 @@ describe('a Near Intents deposit', () => {
       amount: 13_800_000_000_000_000n,
       providerPayment: expect.objectContaining({ expiresAt: Date.parse(deadline) }),
     }));
+  });
+
+  test('signs nothing when the review expires while 1Click answers', async () => {
+    mockBackend();
+    const reviewExpiresAt = Date.now() + 1_000;
+    const now = jest.spyOn(Date, 'now');
+    mockOneClick(new Date(reviewExpiresAt + 60_000).toISOString(), undefined, () => {
+      now.mockReturnValue(reviewExpiresAt + 4_000);
+    });
+
+    try {
+      await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, { reviewExpiresAt }))
+        .rejects.toThrow('PerpsQuoteExpired');
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(wasExecuted()).toBe(false);
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
   });
 
   test('to an address 1Click does not tie to the wallet reaches neither the exchange nor the chain', async () => {

@@ -47,11 +47,13 @@ public enum ApiSwapRouteEstimateResult: Decodable, Sendable {
 public struct ApiSwapRouteQuote: Codable, Equatable, Sendable {
     public let fromAmount: MDouble
     public let toAmount: MDouble
-    /// The least the route may deliver, each hop held to its slippage
+    /// The least the route may deliver: the quoted output less the slippage, which its hops share
     public let toMinAmount: MDouble
     /// In percent
     public let impact: Double
-    /// The slippage the route was quoted with, which holds each hop
+    /// A hop's venue values its output above its input, so `impact` is no loss
+    public let isRateAboveMarket: Bool?
+    /// The slippage of the route as a whole
     public let slippage: Double
     /// The network fees of the hops by the chain they are paid on, in its native coin
     public private(set) var networkFeeByChain: [String: MDouble]
@@ -63,7 +65,8 @@ public struct ApiSwapRouteQuote: Codable, Equatable, Sendable {
     private let answer: AnyCodable
 
     private enum CodingKeys: String, CodingKey {
-        case fromAmount, toAmount, toMinAmount, impact, slippage, networkFeeByChain, gasReserves, hops, debug
+        case fromAmount, toAmount, toMinAmount, impact, isRateAboveMarket, slippage, networkFeeByChain, gasReserves
+        case hops, debug
     }
 
     public init(from decoder: Decoder) throws {
@@ -72,6 +75,7 @@ public struct ApiSwapRouteQuote: Codable, Equatable, Sendable {
         toAmount = try container.decode(MDouble.self, forKey: .toAmount)
         toMinAmount = try container.decode(MDouble.self, forKey: .toMinAmount)
         impact = try container.decode(Double.self, forKey: .impact)
+        isRateAboveMarket = try container.decodeIfPresent(Bool.self, forKey: .isRateAboveMarket)
         slippage = try container.decode(Double.self, forKey: .slippage)
         networkFeeByChain = try container.decodeIfPresent([String: MDouble].self, forKey: .networkFeeByChain) ?? [:]
         gasReserves = try container.decodeIfPresent([String: MDouble].self, forKey: .gasReserves) ?? [:]
@@ -90,12 +94,12 @@ public struct ApiSwapRouteQuote: Codable, Equatable, Sendable {
     }
 
     /// The route with `fee`, in the native coin of `chain`, among its fees by chain, as of an exchange deposit its first
-    /// hop makes: the wallet prices that one itself, and the backend counts the fees of DEX hops alone. The start takes
-    /// the answer as it came.
-    public func addingNetworkFee(_ fee: MDouble, chain: String, decimals: Int) -> ApiSwapRouteQuote {
+    /// hop makes: the wallet prices that one itself, and the backend counts the fees of DEX hops alone. `nativeReserve` is
+    /// the part of `fee` that only has to stay in the wallet, so it is left out. The start takes the answer as it came.
+    public func addingNetworkFee(_ fee: MDouble, nativeReserve: BigInt, chain: String, decimals: Int) -> ApiSwapRouteQuote {
         var quote = self
         let total = (networkFeeByChain[chain]?.exactBigintAmount(decimals: decimals) ?? 0)
-            + fee.exactBigintAmount(decimals: decimals)
+            + fee.exactBigintAmount(decimals: decimals) - nativeReserve
         if let total = MDouble.forBigInt(total, decimals: decimals) {
             quote.networkFeeByChain[chain] = total
         }
@@ -145,10 +149,16 @@ public struct ApiSwapRouteHopQuote: Decodable, Equatable, Sendable {
 }
 
 extension ApiSwapRouteQuote {
-    /// The route's price impact, which counts every hop, when it is past the one the swap form warns of, whichever venue
-    /// the first hop goes through
-    public var impactWarning: Double? {
-        impact > MAX_PRICE_IMPACT_VALUE ? impact : nil
+    /// The route's gap to the market, which counts every hop, when it is past the one the swap form warns of, whichever
+    /// venue the first hop goes through
+    public var impactWarning: SwapRateWarning? {
+        SwapRateWarning(impact: impact, isRateAboveMarket: isRateAboveMarket)
+    }
+
+    /// The price impact, when the route's venues measure it; a rate above the market is no loss and leaves none
+    public var knownImpact: Double? {
+        if isRateAboveMarket == true { return 0 }
+        return impact < 0 ? nil : impact
     }
 
     /// The first hop through an exchange, whose terms the user accepts as for a swap on it
@@ -177,6 +187,7 @@ extension ApiSwapRouteQuote {
                 toAmount: toAmount,
                 toMinAmount: toMinAmount,
                 impact: impact,
+                isRateAboveMarket: isRateAboveMarket,
                 dexLabel: hop.dexLabel.flatMap(ApiSwapDexLabel.init(rawValue:)),
                 dexRouterLabel: hop.dexRouterLabel,
                 dieselStatus: .notAvailable,

@@ -220,6 +220,8 @@ export const SOLANA_GASLESS_PAYER_ADDRESS = process.env.SOLANA_GASLESS_PAYER_ADD
 
 export const EVM_MAINNET_RPC_URL = process.env.EVM_MAINNET_RPC_URL || 'https://evmapi.mytonwallet.org';
 export const EVM_TESTNET_RPC_URL = process.env.EVM_TESTNET_RPC_URL || 'https://evmapi-testnet.mytonwallet.org';
+// The Universal Resolver contract of ENS sends Ethers here for the domains stored outside Ethereum, such as `*.base.eth`
+export const ENS_GATEWAY_URL = 'https://ccip-v3.ens.xyz';
 
 export const UTXO_MAINNET_RPC_URL = process.env.UTXO_MAINNET_RPC_URL || 'https://utxoapi.mytonwallet.org';
 export const UTXO_TESTNET_RPC_URL = process.env.UTXO_TESTNET_RPC_URL || 'https://utxoapi-testnet.mytonwallet.org';
@@ -404,7 +406,7 @@ export const IS_YEAR_RECAP_SUPPORTED = !NO_EXTRA_FEATURES && !IS_EXPLORER;
 export const HYPERLIQUID_INFO_URL = process.env.HYPERLIQUID_INFO_URL || 'https://api.hyperliquid.xyz/info';
 /** Hyperliquid WebSocket API, which streams the order books of the markets an order form prices. */
 export const HYPERLIQUID_WS_URL = new URL('/ws', HYPERLIQUID_INFO_URL).href.replace(/^http/, 'ws');
-/** 1Click `/status`, which a Futures deposit reads directly, so that its address is not taken on the backend's word. */
+/** 1Click `/status`, which a Futures deposit reads directly, so that its address is not taken on the backend's word */
 export const NEAR_INTENTS_STATUS_URL = 'https://1click.chaindefuser.com/v0/status';
 /** The receiver of the Gram Wallet production web and extension builds refuses a CSP that lists 1Click */
 export const IS_NEAR_INTENTS_DEPOSIT_SUPPORTED = IS_AIR_APP || !IS_GRAMWALLET || !IS_PRODUCTION;

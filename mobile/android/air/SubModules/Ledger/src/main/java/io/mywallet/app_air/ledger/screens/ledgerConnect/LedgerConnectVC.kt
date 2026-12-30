@@ -351,8 +351,8 @@ class LedgerConnectVC(
                 chainView?.let {
                     toCenterX(it, 40f)
                     topToBottom(it, stepsView, 16f)
-                    topToBottom(connectionTypeView, it, 8f)
-                } ?: topToBottom(connectionTypeView, stepsView, 16f)
+                }
+                topToBottom(connectionTypeView, stepsView, 16f)
                 toBottom(connectionTypeView)
             }
         }
@@ -368,9 +368,9 @@ class LedgerConnectVC(
         setStyle(adaptiveFontSize(), WFont.Medium)
     }
 
-    /** Present in an import only, when Ledger is supported in more than one chain */
+    /** Present in an import only, and shown while there is another chain of Ledger to pick */
     private val chainView: WView? by lazy {
-        if (mode !is Mode.AddAccount || MBlockchain.ledgerChains.size < 2) return@lazy null
+        if (mode !is Mode.AddAccount) return@lazy null
 
         WView(context).apply {
             addView(chainLabel)
@@ -393,6 +393,19 @@ class LedgerConnectVC(
                     popupWidth = WRAP_CONTENT,
                     positioning = WMenuPopup.Positioning.ALIGNED
                 )
+            }
+        }
+    }
+
+    private fun updateChainView() {
+        val chainView = chainView ?: return
+        val isShown = MBlockchain.ledgerChains.any { it != chain }
+        chainView.isVisible = isShown
+        informationView.setConstraints {
+            if (isShown) {
+                topToBottom(connectionTypeView, chainView, 8f)
+            } else {
+                topToBottom(connectionTypeView, stepsView, 16f)
             }
         }
     }
@@ -539,6 +552,7 @@ class LedgerConnectVC(
                 )
             )
         }
+        updateChainView()
         updateTheme()
 
         initBluetooth()
@@ -645,8 +659,9 @@ class LedgerConnectVC(
         .replace("%chain%", chain.ledgerAppName)
 
     private fun selectChain(newChain: MBlockchain) {
-        if (newChain == chain) return
+        if (newChain == chain || newChain !in MBlockchain.ledgerChains) return
         chain = newChain
+        updateChainView()
         openAppStep.setStepText(openAppStepText())
         chainValue.text = withMenuArrow(chain.displayName)
         tryAgain(LedgerManager.activeMode)
@@ -1596,6 +1611,8 @@ class LedgerConnectVC(
                     checkReceivedActivity(it)
                 }
             }
+
+            is WalletEvent.ConfigReceived -> updateChainView()
 
             else -> {}
         }

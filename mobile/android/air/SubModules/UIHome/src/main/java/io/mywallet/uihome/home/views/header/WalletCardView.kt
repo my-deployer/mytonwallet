@@ -919,8 +919,13 @@ class WalletCardView(
 
     private fun bottomViewContainerWidth(parentWidth: Int): Int = max(240.dp, parentWidth - 100.dp)
 
+    // An empty wallet has no daily change, so a zero is all it shows
+    val showsOnlyZero: Boolean
+        get() = balanceAmount?.signum() == 0 && balanceChangeTextLabel.text.isNullOrEmpty()
+
     fun updatePositions(
         balanceY: Float,
+        zeroOffset: Float,
         expandProgress: Float,
         collapsedBalanceStyle: HomeHeaderView.CollapsedBalanceStyle?,
         collapsedStyleProgress: Float
@@ -934,7 +939,7 @@ class WalletCardView(
             miniPlaceholders.scaleY = placeholderScale
         }
 
-        balanceViewContainer.y = balanceY
+        balanceViewContainer.y = balanceY + zeroOffset
         balanceSkeletonView.y = balanceY
         balanceChangeLabel.y = balanceY + 64.dp
         val cardHeight = layoutParams?.height ?: 0

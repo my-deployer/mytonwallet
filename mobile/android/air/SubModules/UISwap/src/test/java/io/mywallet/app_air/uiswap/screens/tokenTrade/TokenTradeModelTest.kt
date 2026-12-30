@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uiswap.screens.tokenTrade
 
+import io.mywallet.app_air.uiswap.screens.swap.SwapViewModel
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapInputState
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapUiInputState
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapWalletState
@@ -49,6 +50,22 @@ class TokenTradeModelTest {
     }
 
     @Test
+    fun tradeButtonNamesTheNetworkOnlyWhenAnotherSupportedChainHasTheTicker() {
+        val usdt =
+            MApiSwapAsset(symbol = "USD₮", chain = "ton", tokenId = USDT.tokenId, decimals = 6)
+        val swap = FakeSwap()
+        val model = TokenTradeModel(swap, TokenTradeDirection.SELL, usdt)
+        val other = usdt.copy(symbol = "usdt", tokenId = "ton:other")
+        swap.assets = listOf(usdt, other, other.copy(chain = "dash", tokenId = "dash:other"))
+        model.update(state = swap.currentUiInputState)
+        assertEquals("Sell USD₮", model.actionTitle)
+
+        swap.assets = listOf(usdt, other.copy(chain = "tron", tokenId = "tron:other"))
+        model.update(state = swap.currentUiInputState)
+        assertEquals("Sell USD₮ (TON)", model.actionTitle)
+    }
+
+    @Test
     fun usdcTopUpKeepsSixDecimalsAndDoesNotRequestASwapWhenPayingByCard() {
         AccountStore.activeAccount = MAccount(
             accountId = ACCOUNT_ID,
@@ -62,7 +79,13 @@ class TokenTradeModelTest {
             isTemporary = false
         )
         val swap = FakeSwap()
-        val usdc = MApiSwapAsset(chain = "arbitrum", tokenId = PERPS_PAYMENT_TOKEN_ID, decimals = 6)
+        val usdc = MApiSwapAsset(
+            symbol = "USDC",
+            chain = "arbitrum",
+            tokenId = PERPS_PAYMENT_TOKEN_ID,
+            decimals = 6
+        )
+        swap.assets = listOf(usdc, usdc.copy(chain = "solana", tokenId = "solana:usdc"))
         val model = TokenTradeModel(swap, TokenTradeDirection.BUY, usdc)
         model.update(state = swap.currentUiInputState)
         model.prefillUsdc("233.000001", preferCard = true)
@@ -70,6 +93,7 @@ class TokenTradeModelTest {
         assertEquals("233.000001", model.input.text)
         assertEquals(BigInteger.valueOf(233000001), model.typedTokenAmount)
         assertTrue(model.cardCurrency != null)
+        assertEquals("Buy USDC (Arbitrum) via MoonPay", model.actionTitle)
         assertTrue(swap.amountCalls.isEmpty())
     }
 
@@ -137,6 +161,27 @@ class TokenTradeModelTest {
         assertEquals(MAX_CALL, swap.amountCalls.last())
     }
 
+    @Test
+    fun continueTakesThePlaceOfThePercentsBeforeAnAmountOnlyForAnUnsupportedPair() {
+        val model = sellModel(FakeSwap())
+        val field = SwapViewModel.FieldState()
+        fun showStatus(status: SwapViewModel.ButtonStatus, title: String) = model.update(
+            status = SwapViewModel.UiStatus(
+                field,
+                field,
+                SwapViewModel.ButtonState(status, title)
+            )
+        )
+
+        showStatus(SwapViewModel.ButtonStatus.WaitAmount, "Enter Amount")
+        assertFalse(model.showsContinue)
+
+        showStatus(SwapViewModel.ButtonStatus.Error, "Unsupported Pair")
+        assertTrue(model.showsContinue)
+        assertEquals("Unsupported Pair", model.actionTitle)
+        assertFalse(model.canContinue)
+    }
+
     private fun sellModel(swap: FakeSwap): TokenTradeModel = TokenTradeModel(
         swap,
         TokenTradeDirection.SELL,
@@ -148,6 +193,7 @@ class TokenTradeModelTest {
 
     private class FakeSwap : TokenTradeSwap {
         val amountCalls = mutableListOf<String>()
+        var assets = emptyList<MApiSwapAsset>()
         private var tokenToReceive: IApiToken? = USDT
 
         override val tokenToSendMaxBalance: BigInteger = BALANCE
@@ -158,7 +204,7 @@ class TokenTradeModelTest {
                     ACCOUNT_ID,
                     mapOf(MBlockchain.ton.name to TON_ADDRESS),
                     mapOf(TON.tokenId to BALANCE),
-                    emptyList()
+                    assets
                 ),
                 SwapInputState(tokenToSend = TON, tokenToReceive = tokenToReceive)
             )

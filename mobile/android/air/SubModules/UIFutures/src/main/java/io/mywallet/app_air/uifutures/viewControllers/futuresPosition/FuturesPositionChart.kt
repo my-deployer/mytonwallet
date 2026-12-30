@@ -1,9 +1,7 @@
 package io.mywallet.app_air.uifutures.viewControllers.futuresPosition
 
-import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
 import io.mywallet.app_air.uicomponents.helpers.toFuturesAmountString
-import io.mywallet.app_air.uicomponents.widgets.chart.WChartBubble
 import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartAnnotations
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -38,20 +36,12 @@ internal fun buildPositionChartAnnotations(
             val price = fill.price?.takeIf {
                 fill.positionOpenedAt == openedAt && !fill.isFailed
             } ?: return@mapNotNull null
-            val (icon, color) = when {
-                fill.activityType == MApiPerpsActivityType.LIQUIDATED ||
-                    fill.isPartialLiquidation == true ->
-                    R.drawable.ic_act_liquidated to WColor.Red
-
-                fill.isBuy -> R.drawable.ic_futures_long to WColor.Green
-
-                else -> R.drawable.ic_futures_short to WColor.Red
-            }
+            val isLiquidation = fill.activityType == MApiPerpsActivityType.LIQUIDATED ||
+                fill.isPartialLiquidation == true
             WLineChartAnnotations.Marker(
                 fill.time / 1000.0,
                 FuturesCurrency.convert(price),
-                icon,
-                color,
+                if (fill.isBuy && !isLiquidation) WColor.Green else WColor.Red,
                 fill.chartDetails
             )
         }
@@ -125,7 +115,7 @@ private val MApiPerpsFill.chartDetails: WLineChartAnnotations.Details
             amount?.takeIf { realizesPnl }?.signColor(zero = WColor.PrimaryText)
                 ?: WColor.PrimaryText
         return WLineChartAnnotations.Details(
-            WChartBubble.formatTime(time),
+            time,
             title,
             value,
             color

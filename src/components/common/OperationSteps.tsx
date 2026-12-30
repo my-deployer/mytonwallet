@@ -53,7 +53,10 @@ export const OperationStepRail = memo(function OperationStepRail({
  */
 export const OperationStepList = memo(function OperationStepList({
   data, className,
-}: { data: OperationDisplayData; className?: string }) {
+}: {
+  data: Pick<OperationDisplayData, 'phase' | 'isOutcomeUnknown' | 'steps' | 'status'>;
+  className?: string;
+}) {
   const steps = data.steps?.filter(({ title }) => title);
   if (!steps?.length) return undefined;
 
@@ -74,7 +77,7 @@ export const OperationStepList = memo(function OperationStepList({
           </span>
           <span className={styles.rowTexts}>
             <span className={styles.rowTitle}>{title}</span>
-            {detail && <span className={styles.detail}>{detail}</span>}
+            {detail && <span className={styles.detail}><bdi>{detail}</bdi></span>}
             {id === stopId && <span className={buildClassName(styles.status, toneClassName)}>{data.status}</span>}
           </span>
         </li>

@@ -52,6 +52,71 @@ struct SwapDefaultsTests {
     }
 
     @Test
+    func `a buy amount set before its field locks is quoted by the sell amount it is worth`() throws {
+        try withDependencies {
+            $0[_TokenStore.self] = TokenStore
+            $0[_BalancesStore.self] = .liveValue
+        } operation: {
+            let selling = ApiToken(tokenId: "ton:lock-selling", name: "Selling", symbol: "SELL", decimals: 9, chain: .ton, priceUsd: 2)
+            let buying = ApiToken(tokenId: "ton:lock-buying", name: "Buying", symbol: "BUY", decimals: 6, chain: .ton, priceUsd: 1)
+            let input = SwapInputModel(
+                sellingToken: selling, buyingToken: buying, tokenBalance: nil,
+                accountContext: AccountContext(source: .constant(MAccount(
+                    id: "lock-mainnet", title: nil, type: .mnemonic, byChain: [.ton: .init(address: "sender")]
+                )))
+            )
+            input.buyingAmount = 10_000_000
+            input.inputSource = .buying
+            // Left by the quote of an earlier buy amount
+            input.sellingAmount = 1_000_000_000
+
+            input.updateBuyingAmountInputDisabled(true)
+
+            // 10 tokens at $1 are worth 5 tokens at $2
+            let request = try #require(SwapEstimateRequest.derive(
+                accountId: "lock-mainnet", input: input, isValidPair: true, slippage: 5
+            ))
+            #expect(request.side == .selling)
+            #expect(request.amount == .exact(5_000_000_000))
+
+            input.userEditedAmount(3_000_000_000, side: .selling)
+            input.updateBuyingAmountInputDisabled(true)
+            #expect(input.sellingAmount == 3_000_000_000)
+        }
+    }
+
+    @Test
+    func `a buy amount locked before its prices arrive is converted once they do`() throws {
+        try withDependencies {
+            $0[_TokenStore.self] = TokenStore
+            $0[_BalancesStore.self] = .liveValue
+        } operation: {
+            let unpriced = ApiToken(tokenId: "ton:late-selling", name: "Selling", symbol: "SELL", decimals: 9, chain: .ton)
+            let priced = ApiToken(tokenId: "ton:late-selling", name: "Selling", symbol: "SELL", decimals: 9, chain: .ton, priceUsd: 2)
+            let buying = ApiToken(tokenId: "ton:late-buying", name: "Buying", symbol: "BUY", decimals: 6, chain: .ton, priceUsd: 1)
+            let input = SwapInputModel(
+                sellingToken: unpriced, buyingToken: buying, tokenBalance: nil,
+                accountContext: AccountContext(source: .constant(MAccount(
+                    id: "late-mainnet", title: nil, type: .mnemonic, byChain: [.ton: .init(address: "sender")]
+                )))
+            )
+            input.buyingAmount = 10_000_000
+            input.inputSource = .buying
+            // Left by the quote of an earlier buy amount
+            input.sellingAmount = 1_000_000_000
+
+            input.updateBuyingAmountInputDisabled(true)
+            #expect(input.inputSource == .buying)
+            #expect(input.sellingAmount == nil)
+
+            input.sellingToken = priced
+            input.updateBuyingAmountInputDisabled(true)
+            #expect(input.inputSource == .selling)
+            #expect(input.sellingAmount == 5_000_000_000)
+        }
+    }
+
+    @Test
     func `swap assets missing from the token store stay the defaults instead of the native token`() throws {
         try withDependencies {
             $0[_TokenStore.self] = TokenStore

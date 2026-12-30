@@ -536,6 +536,7 @@ open class ActivityListViewController: WViewController, ActivityCell.Delegate, U
     ) -> NSDiffableDataSourceSnapshot<Section, Row> {
         if !displaysActivitySections {
             var snapshot = NSDiffableDataSourceSnapshot<Section, Row>()
+            var reconfigurations: [Row] = []
             snapshot.appendSections([.headerPlaceholder])
             snapshot.appendItems([.headerPlaceholder])
             for customSectionID in activeCustomSectionIDs {
@@ -548,8 +549,11 @@ open class ActivityListViewController: WViewController, ActivityCell.Delegate, U
                 let rows = customRows(for: dataProvider)
                 snapshot.appendItems(rows, toSection: section)
                 if reconfiguringCustomSections?.contains(customSectionID) != false {
-                    reconfigurePreviouslyDisplayedRows(rows, in: &snapshot)
+                    reconfigurations.append(contentsOf: rows)
                 }
+            }
+            if !reconfigurations.isEmpty {
+                reconfigurePreviouslyDisplayedRows(reconfigurations, in: &snapshot)
             }
             return snapshot
         }
@@ -755,7 +759,15 @@ open class ActivityListViewController: WViewController, ActivityCell.Delegate, U
                         }
                         replacementCompletion?()
                     }
+                    #if DEBUG || HOME_FRAME_PROBE
+                    if self.collectionView.tracesHomeUpdates {
+                        HomeFrameProbe.shared.event(replacementUpdates == nil ? "snapshot.refresh" : "snapshot.replace")
+                    }
+                    #endif
                     self.dataSource?.apply(snapshot, animatingDifferences: animatingDifferences, completion: completion)
+                    #if DEBUG || HOME_FRAME_PROBE
+                    if self.collectionView.tracesHomeUpdates { HomeFrameProbe.shared.event("snapshot.applied") }
+                    #endif
                 }
             }
             if replacementUpdates != nil, animatingDifferences {

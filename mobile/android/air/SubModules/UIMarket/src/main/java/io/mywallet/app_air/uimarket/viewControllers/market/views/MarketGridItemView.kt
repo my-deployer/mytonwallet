@@ -40,6 +40,8 @@ class MarketGridItemView(context: Context, private val onTap: (MarketToken) -> U
         gravity = Gravity.CENTER
     }
     private var marketToken: MarketToken? = null
+    val tokenId: String?
+        get() = marketToken?.id
 
     init {
         id = UIComponentsR.id.market_grid_item

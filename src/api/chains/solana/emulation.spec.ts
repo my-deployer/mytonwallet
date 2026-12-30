@@ -944,7 +944,7 @@ describe('parseTransactionForPreview', () => {
       return simulation;
     }
 
-    function expectedTokenPreview(rawTx: string, isIncoming = false) {
+    function expectedTokenPreview(rawTx: string, isIncoming = false, counterparty = ATTACKER) {
       return {
         transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
           isUnknown: false, isDangerous: false,
@@ -952,9 +952,9 @@ describe('parseTransactionForPreview', () => {
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '0', kind: 'transaction', timestamp: 0, comment: undefined,
-            fromAddress: isIncoming ? ATTACKER : USER, toAddress: isIncoming ? USER : ATTACKER,
+            fromAddress: isIncoming ? counterparty : USER, toAddress: isIncoming ? USER : counterparty,
             amount: isIncoming ? 100n : -100n, tokenId: SOLANA_USDC_MAINNET.tokenId,
-            isIncoming, normalizedAddress: ATTACKER, fee: 5000n, status: 'completed', metadata: {} }],
+            isIncoming, normalizedAddress: counterparty, fee: 5000n, status: 'completed', metadata: {} }],
         },
       };
     }
@@ -1303,7 +1303,8 @@ describe('parseTransactionForPreview', () => {
 
         const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
-        expect(result).toEqual(expectedTokenPreview(rawTx, true));
+        // A mint has no sender, so the preview names the transaction initiator
+        expect(result).toEqual(expectedTokenPreview(rawTx, true, USER));
         expect(fetchJson).toHaveBeenCalledTimes(1);
       });
     });
@@ -1642,21 +1643,28 @@ describe('parseTransactionForPreview', () => {
     ]);
     const fee = 5000;
     const startBalance = 20 * Number(LAMPORTS_PER_SOL);
+    const sentSol = 10 * Number(LAMPORTS_PER_SOL);
+    const keys = getAccountKeys(rawTx);
+    const userAccount = { accountIndex: keys.indexOf(USER_TOKEN_ACCOUNT), mint: MINT, owner: USER };
+    const recipientAccount = { accountIndex: keys.indexOf(ATTACKER_TOKEN_ACCOUNT), mint: MINT, owner: DECOY };
 
     jest.mocked(fetchJson).mockResolvedValue({
       result: {
         value: {
           innerInstructions: [],
           fee,
-          preBalances: [startBalance],
-          postBalances: [startBalance - 10 * Number(LAMPORTS_PER_SOL) - fee],
+          preBalances: keys.map((key) => (key === USER ? startBalance : 0)),
+          postBalances: keys.map((key) => {
+            if (key === USER) return startBalance - sentSol - fee;
+            return key === ATTACKER ? sentSol : 0;
+          }),
           preTokenBalances: [
-            { accountIndex: 1, mint: MINT, owner: USER, uiTokenAmount: { amount: '1000' } },
-            { accountIndex: 2, mint: MINT, owner: ATTACKER, uiTokenAmount: { amount: '0' } },
+            { ...userAccount, uiTokenAmount: { amount: '1000' } },
+            { ...recipientAccount, uiTokenAmount: { amount: '0' } },
           ],
           postTokenBalances: [
-            { accountIndex: 1, mint: MINT, owner: USER, uiTokenAmount: { amount: '900' } },
-            { accountIndex: 2, mint: MINT, owner: ATTACKER, uiTokenAmount: { amount: '100' } },
+            { ...userAccount, uiTokenAmount: { amount: '900' } },
+            { ...recipientAccount, uiTokenAmount: { amount: '100' } },
           ],
         },
       },
@@ -1667,8 +1675,8 @@ describe('parseTransactionForPreview', () => {
 
     expect(activities).toHaveLength(2);
     expect(activities).toEqual(expect.arrayContaining([
-      expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n }),
-      expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -10n * LAMPORTS_PER_SOL }),
+      expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n, toAddress: DECOY }),
+      expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -10n * LAMPORTS_PER_SOL, toAddress: ATTACKER }),
     ]));
     expect(emulation?.realFee).toBe(BigInt(fee));
     expect(new Set(activities.map(({ id }) => id)).size).toBe(activities.length);
@@ -1888,7 +1896,7 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual([
-        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -(wrapped - rent) }),
+        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -wrapped, toAddress: ATTACKER }),
       ]);
     });
 

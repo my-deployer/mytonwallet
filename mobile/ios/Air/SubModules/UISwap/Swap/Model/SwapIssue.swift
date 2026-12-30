@@ -2,6 +2,7 @@ import WalletContext
 import WalletCore
 
 enum SwapIssue: Equatable {
+    case multisig
     case invalidPair
     case insufficientBalance
     case insufficientFee
@@ -18,6 +19,8 @@ enum SwapIssue: Equatable {
 extension SwapIssue {
     var buttonTitle: String {
         switch self {
+        case .multisig:
+            lang("Multisig Sending Disabled")
         case .invalidPair:
             lang("Unsupported Pair")
         case .insufficientBalance:

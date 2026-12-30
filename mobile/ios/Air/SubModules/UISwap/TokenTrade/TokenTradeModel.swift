@@ -16,6 +16,7 @@ final class TokenTradeModel {
     let swap: SwapModel
     let direction: TokenTradeDirection
     private(set) var token: ApiToken
+    private(set) var symbolWithNetwork: String?
     var input = TokenTradeAmountInput()
     var isTokenAmount = false
     var cardCurrency: MBaseCurrency?
@@ -45,6 +46,7 @@ final class TokenTradeModel {
         self.direction = direction
         self._account = accountContext
         self.token = token
+        updateTradeSymbol(in: TokenStore.swapAssets)
         swap.quoteDiagnostics.screen(direction == .buy ? "buy" : "sell")
         // Start with the resolved swap pair. Card is another payment/receipt method in the picker.
         if (token.price ?? 0) <= 0 { isTokenAmount = true }
@@ -55,7 +57,7 @@ final class TokenTradeModel {
     var paymentToken: ApiToken? { isBuying ? swap.input.sellingToken : swap.input.buyingToken }
     var hint: SwapHint? { cardCurrency == nil ? swap.hint : nil }
     var quoteHintText: String? { cardCurrency == nil ? swap.getQuoteHintText(isTrade: true) : nil }
-    var displayImpactWarning: Double? { cardCurrency == nil ? swap.displayImpactWarning : nil }
+    var displayImpactWarning: SwapRateWarning? { cardCurrency == nil ? swap.displayImpactWarning : nil }
     var estimateDebugSummary: String? { cardCurrency == nil ? swap.estimateDebugSummary : nil }
     var currency: MBaseCurrency { cardCurrency ?? TokenStore.baseCurrency }
     var price: Double { getPriceUsdForTrade(currentToken) * TokenStore.getCurrencyRate(currency) }
@@ -147,6 +149,21 @@ final class TokenTradeModel {
 
     var methodSymbol: String { cardCurrency?.rawValue ?? paymentToken?.symbol ?? lang("Select Token") }
 
+    func updateTradeSymbol(in swapAssets: [ApiToken]?) {
+        func ticker(_ symbol: String) -> String {
+            symbol.replacingOccurrences(of: "₮", with: "T").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let token = token
+        let symbol = ticker(token.symbol)
+        let assets = swapAssets ?? getSupportedChains().flatMap(\.tokenInfo)
+        let hasOtherChain = !symbol.isEmpty && token.chain.isSupported && assets.contains {
+            $0.chain != token.chain && $0.chain.isSupported && ticker($0.symbol) == symbol
+        }
+
+        symbolWithNetwork = hasOtherChain ? "\(token.symbol) (\(token.chain.title))" : nil
+    }
+
     var isMethodAmountStale: Bool {
         cardCurrency == nil && swap.input.staleAmountSide == (isBuying ? .selling : .buying)
     }
@@ -164,16 +181,25 @@ final class TokenTradeModel {
             default: break
             }
         }
+
+        let tradeSymbol = symbolWithNetwork ?? token.symbol
         if let provider = cardProviderName {
             if !isBuying {
                 if let cardMaximumError { return cardMaximumError }
                 if cardMaximum == nil { return lang("Loading...") }
                 if typedTokenAmount.amount > (cardMaximum?.amount ?? 0) { return lang("Insufficient Balance") }
             }
-            return isBuying ? L10n.buyTokenViaProvider(token: token.symbol, provider: provider)
-                : L10n.sellTokenViaProvider(token: token.symbol, provider: provider)
+
+            return isBuying ? L10n.buyTokenViaProvider(token: tradeSymbol, provider: provider)
+                : L10n.sellTokenViaProvider(token: tradeSymbol, provider: provider)
         }
-        return isBuying ? L10n.buyToken(token: token.symbol) : L10n.sellSymbol(symbol: token.symbol)
+
+        return isBuying ? L10n.buyToken(token: tradeSymbol) : L10n.sellSymbol(symbol: tradeSymbol)
+    }
+
+    /// Until an amount is typed the fraction buttons take the place of Continue, unless the pair cannot be traded
+    var showsContinue: Bool {
+        hasAmount || (cardCurrency == nil ? swap.currentButtonState == .invalidPair : isBuying)
     }
 
     var canContinue: Bool {
@@ -197,6 +223,7 @@ final class TokenTradeModel {
             if isBuying {
                 swap.performHintAction(hint)
                 self.token = token
+                updateTradeSymbol(in: TokenStore.swapAssets)
                 // The previous quantity belongs to the original asset.
                 resetAmount()
                 if price <= 0 { isTokenAmount = true }
@@ -318,27 +345,34 @@ final class TokenTradeModel {
         if isUsingMax {
             swap.input.userTappedUseAll()
             setInput(TokenAmount(swap.input.sellingAmount ?? 0, currentToken))
-        } else if isBuying && swap.input.buyingAmountInputDisabled {
-            let payingPrice = paymentToken.map(getPriceUsdForTrade) ?? 0
-            guard let payingToken = paymentToken, payingPrice > 0 else {
-                swap.input.userEditedAmount(nil, side: .selling)
-                return
-            }
-            let amount = typedTokenAmount.convertTo(payingToken, exchangeRate: getPriceUsdForTrade(currentToken) / payingPrice)
-            swap.input.userEditedAmount(amount.amount, side: .selling)
+        } else if isBuying, swap.input.buyingAmountInputDisabled,
+                  let paymentToken, getPriceUsdForTrade(paymentToken) > 0, getPriceUsdForTrade(currentToken) > 0 {
+            // The buy amount of the swap stays the quote's: this edit may keep the request, and so the quote, as they are
+            let rate = getPriceUsdForTrade(currentToken) / getPriceUsdForTrade(paymentToken)
+            swap.input.userEditedAmount(typedTokenAmount.convertTo(paymentToken, exchangeRate: rate).amount, side: .selling)
         } else {
             swap.input.userEditedAmount(typedTokenAmount.amount, side: isBuying ? .buying : .selling)
         }
     }
 
+    /// An amount typed without both prices waits as the buy amount. It is worked out again from what is typed, as a new
+    /// price of the token changes how much of it a typed currency amount buys.
+    func updateAmountAwaitingPrices() {
+        guard cardCurrency == nil, isBuying, swap.input.buyingAmountInputDisabled, swap.input.inputSource == .buying,
+              price > 0 else { return }
+        if let retainedTokenAmount {
+            let shown = input
+            setInput(retainedTokenAmount)
+            let isStillShown = input.amount(decimals: inputDecimals) == shown.amount(decimals: inputDecimals)
+            input = shown
+            if !isStillShown { self.retainedTokenAmount = nil }
+        }
+        updateSwapAmount()
+    }
+
     struct CardMaximumRequest: Hashable {
         let accountId: String
         let balance: BigInt
-    }
-
-    private func getPriceUsdForTrade(_ token: ApiToken) -> Double {
-        let currentToken = TokenStore.getToken(tokenId: token.tokenId) ?? token
-        return currentToken.priceUsdForTrade ?? currentToken.priceUsd ?? 0
     }
 
     var cardMaximumRequest: CardMaximumRequest? {

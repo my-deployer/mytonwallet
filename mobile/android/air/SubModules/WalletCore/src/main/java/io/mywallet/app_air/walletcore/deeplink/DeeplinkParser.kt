@@ -701,10 +701,11 @@ class DeeplinkParser {
                         }
                     }
                     val evmAddress = uri.getQueryParameter(MBlockchain.VIEW_ACCOUNT_EVM_PARAM)
-                    if (!evmAddress.isNullOrBlank() && MBlockchain.ethereum.isValidAddress(
-                            evmAddress
-                        )
-                    ) {
+                        ?.takeIf {
+                            MBlockchain.ethereum.isValidAddress(it) ||
+                                MBlockchain.ethereum.isValidDNS(it)
+                        }
+                    if (evmAddress != null) {
                         MBlockchain.evmChains.forEach { chain ->
                             if (!addressByChain.containsKey(chain.name)) {
                                 addressByChain[chain.name] = evmAddress

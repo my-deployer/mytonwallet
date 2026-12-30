@@ -12,6 +12,87 @@ import WalletResources
 struct TokenSendOptimisticButtonTests {
     init() { _ = WalletResourcesBundle.bundle.load() }
 
+    @Test
+    func `a server error refreshing the fee keeps Max below the balance when the fee is paid on top`() async throws {
+        let feeProbe = DraftProbe()
+        let harness = try Harness(gasless: false, initialAddress: nil, feeProbe: feeProbe)
+        let model = harness.model
+        defer { model.feeQuote.pause() }
+
+        try await waitUntil { feeProbe.hasPendingLoad }
+        try feeProbe.finish(makeDraft())
+        try await waitUntil { model.maximumAmount == 499_950_000_000 }
+        model.selectAll()
+        let previousFee = try #require(model.showingFee)
+        #expect(model.amount == 499_950_000_000)
+
+        model.refreshWalletState()
+        try await waitUntil { feeProbe.hasPendingLoad }
+        try feeProbe.finish(JSONDecoder().decode(
+            ApiCheckTransactionDraftResult.self, from: Data(#"{"error":"ServerError"}"#.utf8)
+        ))
+        try await waitUntil { !model.feeQuote.isRefreshing }
+        #expect(model.amount == 499_950_000_000)
+        #expect(model.showingFee == previousFee)
+    }
+
+    @Test(arguments: [false, true])
+    func `a failed refresh needs a fresh draft before confirmation`(isTransportFailure: Bool) async throws {
+        let harness = try Harness(gasless: false)
+        let model = harness.model
+        defer { model.draft.pause() }
+        try await harness.publishDraft()
+        let previousFee = try #require(model.showingFee)
+        #expect(model.primaryAction == .continueToReview)
+
+        model.refreshWalletState()
+        try await waitUntil { harness.probe.hasPendingLoad }
+        #expect(model.primaryAction == .validating)
+        #expect(throws: (any Error).self) { try model.makeConfirmedSend() }
+
+        if isTransportFailure {
+            try harness.probe.fail()
+        } else {
+            try harness.probe.finish(makeDraft(error: "ServerError"))
+        }
+        try await waitUntil { model.draft.failure != nil }
+        #expect(model.showingFee == previousFee)
+        #expect(model.primaryAction == .retryDraft)
+        #expect(throws: (any Error).self) { try model.makeConfirmedSend() }
+
+        model.retryDraft()
+        try await waitUntil { harness.probe.hasPendingLoad }
+        #expect(model.primaryAction == .validating)
+        #expect(throws: (any Error).self) { try model.makeConfirmedSend() }
+        try await harness.publishDraft()
+        #expect(model.primaryAction == .continueToReview)
+        #expect(throws: Never.self) { try model.makeConfirmedSend() }
+    }
+
+    @Test
+    func `undoing an edit while another amount is pending cannot restore a failed draft`() async throws {
+        let harness = try Harness(gasless: false)
+        let model = harness.model
+        defer { model.draft.pause() }
+        try await harness.publishDraft()
+        model.refreshWalletState()
+        try await waitUntil { harness.probe.hasPendingLoad }
+        try harness.probe.fail()
+        try await waitUntil { model.draft.failure != nil }
+
+        model.setTokenAmount(2 * harness.unit)
+        model.draft.synchronize()
+        try await waitUntil { harness.probe.hasPendingLoad }
+        model.setTokenAmount(harness.unit)
+        model.draft.synchronize()
+        #expect(model.primaryAction == .validating)
+        #expect(throws: (any Error).self) { try model.makeConfirmedSend() }
+
+        try harness.probe.finish(makeDraft())
+        try await harness.publishDraft()
+        #expect(model.primaryAction == .continueToReview)
+    }
+
     @Test(arguments: [false, true], [false, true])
     func `editing 1 to 10 with a balance of 500 preserves presentation until validation finishes`(rejected: Bool, gasless: Bool) async throws {
         let harness = try Harness(gasless: gasless)
@@ -70,7 +151,7 @@ struct TokenSendOptimisticButtonTests {
     let balances: AccountBalances
     let model: TokenSendModel
 
-    init(gasless: Bool) throws {
+    init(gasless: Bool, initialAddress: String? = recipientAddress, feeProbe: DraftProbe? = nil) throws {
         self.gasless = gasless
         let token = gasless ? ApiToken.TON_USDT : .TONCOIN
         let unit: BigInt = gasless ? 1_000_000 : 1_000_000_000
@@ -92,13 +173,16 @@ struct TokenSendOptimisticButtonTests {
                     byChain: [.ton: AccountChain(address: String(repeating: "B", count: 48))]
                 ))),
                 configuration: .init(
-                    mode: .send, initialAddress: recipientAddress, initialAmount: unit, isMaxAmount: false,
+                    mode: .send, initialAddress: initialAddress, initialAmount: unit, isMaxAmount: false,
                     initialTokenId: token.tokenId, jettonAddress: nil, initialComment: "",
                     binaryPayload: nil, stateInit: nil
                 ),
                 flow: TokenSendFlow(api: .init(
                     checkDraft: { _, options in
-                        if options.amount == nil { return feeQuote }
+                        if options.amount == nil {
+                            if let feeProbe { return try await feeProbe.load() }
+                            return feeQuote
+                        }
                         return try await probe.load()
                     },
                     submit: { _, _ in throw CancellationError() }
@@ -123,6 +207,12 @@ struct TokenSendOptimisticButtonTests {
 
     func load() async throws -> ApiCheckTransactionDraftResult {
         try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    func fail() throws {
+        let pending = try #require(continuation)
+        continuation = nil
+        pending.resume(throwing: URLError(.networkConnectionLost))
     }
 
     func finish(_ result: ApiCheckTransactionDraftResult) throws {

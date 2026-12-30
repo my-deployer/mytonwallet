@@ -319,19 +319,21 @@ final class TokenSendModel: Sendable {
     }
 
     var currentDraftSnapshot: TokenSendDraftSnapshot? {
-        draft.current
+        guard !isDraftLoading, !hasCurrentDraftFailure else { return nil }
+        return draft.current
     }
 
+    // The last matching draft still supplies the fee and recipient warnings while confirmation waits
     var currentDraft: TokenSendValidatedDraft? {
-        currentDraftSnapshot?.draft
+        draft.current?.draft
     }
 
     var hasCurrentDraftFailure: Bool {
-        draft.canRetry
+        draft.failure != nil
     }
 
     var isDraftLoading: Bool {
-        draft.isLoading
+        draft.isLoading || draft.isRefreshing
     }
 
     var addressViewModel: AddressViewModel {
@@ -502,6 +504,10 @@ final class TokenSendModel: Sendable {
 
     var isScamRecipient: Bool {
         currentDraft?.recipient.isScam == true
+    }
+
+    var domainAddressChain: ApiChain? {
+        currentDraft?.recipient.domainAddressChain
     }
 
     var shouldShowMultisigWarning: Bool {
@@ -762,6 +768,7 @@ final class TokenSendModel: Sendable {
             explainedFee: snapshot.draft.explainedFee,
             amountInBaseCurrency: amountInBaseCurrency,
             isScamRecipient: snapshot.draft.recipient.isScam,
+            domainAddressChain: snapshot.draft.recipient.domainAddressChain,
             flow: flow
         )
     }

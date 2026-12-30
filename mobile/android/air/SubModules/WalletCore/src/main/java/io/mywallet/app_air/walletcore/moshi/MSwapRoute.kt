@@ -38,9 +38,11 @@ class MApiSwapRouteQuote(val raw: JSONObject, val value: Value) {
     data class Value(
         val fromAmount: BigDecimal,
         val toAmount: BigDecimal,
-        /** The least the route may deliver, each hop held to its slippage */
+        /** The least the route may deliver: the quoted output less the slippage, which its hops share */
         val toMinAmount: BigDecimal,
         val impact: Double,
+        /** A hop's venue values its output above its input, so `impact` is no loss */
+        val isRateAboveMarket: Boolean? = null,
         /** The network fees of the hops by the chain they are paid on, decimal, in its native coin */
         val networkFeeByChain: Map<String, String> = emptyMap(),
         /** The native coin the route leaves on each chain in the middle of it, decimal */

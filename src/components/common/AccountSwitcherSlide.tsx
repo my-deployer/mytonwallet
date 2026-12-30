@@ -9,7 +9,7 @@ import type {
 } from '../../api/types';
 import type { Account, AccountSettings, GlobalState } from '../../global/types';
 
-import { selectCurrentAccountId, selectOrderedAccounts } from '../../global/selectors';
+import { selectAccountPerpsEquity, selectCurrentAccountId, selectOrderedAccounts } from '../../global/selectors';
 import getTestId from '../../util/getTestId';
 
 import useLang from '../../hooks/useLang';
@@ -44,6 +44,7 @@ interface StateProps {
   tokenInfo?: GlobalState['tokenInfo'];
   stakingDefault?: ApiStakingState;
   areTokensWithNoCostHidden?: boolean;
+  currentAccountPerpsEquity?: string;
 }
 
 function AccountSwitcherSlide({
@@ -61,6 +62,7 @@ function AccountSwitcherSlide({
   tokenInfo,
   stakingDefault,
   areTokensWithNoCostHidden,
+  currentAccountPerpsEquity,
   onAccountSelect,
   onBack,
   onClose,
@@ -93,6 +95,8 @@ function AccountSwitcherSlide({
     baseCurrency,
     currencyRates,
     stakingDefault,
+    currentAccountId,
+    currentAccountPerpsEquity,
   });
 
   const handleAccountClick = useLastCallback((accountId: string) => {
@@ -155,9 +159,10 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     tokenInfo,
     stakingDefault,
   } = global;
+  const currentAccountId = selectCurrentAccountId(global)!;
 
   return {
-    currentAccountId: selectCurrentAccountId(global)!,
+    currentAccountId,
     orderedAccounts: selectOrderedAccounts(global),
     accounts: global.accounts?.byId,
     settingsByAccountId,
@@ -167,5 +172,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     tokenInfo,
     stakingDefault,
     areTokensWithNoCostHidden,
+    currentAccountPerpsEquity: selectAccountPerpsEquity(global, currentAccountId),
   };
 })(AccountSwitcherSlide));

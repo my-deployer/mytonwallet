@@ -2,7 +2,9 @@ import type { ApiActivity, ApiChain } from '../../api/types';
 import type { HeadlessRuntime, WalletProfile } from '../runtime/runtime';
 import { defineCommand } from './types';
 
-import { getActivityChains, getActivityContinuationTimestamp } from '../../util/activities';
+import {
+  getActivityChains, getActivityContinuationTimestamp, getActivityTokenIds,
+} from '../../util/activities';
 import { isValidAddress } from '../../util/isValidAddress';
 import { updatePoisoningCacheFromActivities } from '../../util/poisoningHash';
 import { getChainByTokenId } from '../../util/tokens';
@@ -146,7 +148,7 @@ export const getActivityCommand = defineCommand({
       items: await formatActivities(
         runtime,
         wallet,
-        chain ? items.filter((activity) => getActivityChains(activity).includes(chain)) : items,
+        chain ? items.filter((activity) => getIsActivityOfChain(activity, chain)) : items,
       ),
       nextBefore: toIsoTime(nextBefore),
     };
@@ -315,6 +317,12 @@ async function formatActivities(
     .filter((item) => settings.shouldShowScamActivities || !(
       item.kind === 'transfer' && (item.isScam || item.isPossiblePoisoning)
     ));
+}
+
+/** A swap is of both its chains, and a route shown as one swap of every chain it passes through */
+function getIsActivityOfChain(activity: ApiActivity, chain: ApiChain) {
+  return getActivityChains(activity).includes(chain)
+    || getActivityTokenIds(activity).some((tokenId) => getChainByTokenId(tokenId) === chain);
 }
 
 /** Resolves with whether the promise settled before the timeout */

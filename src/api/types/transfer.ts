@@ -7,7 +7,7 @@ import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { SignedMfaRequest } from '../chains/ton/util/signer';
 import type { ApiActivityPerpsDeposit, ApiTransactionActivity } from './activities';
 import type { ApiAnyDisplayError } from './errors';
-import type { ApiLocalTransactionParams, ApiMyWalletCardType, ApiTransactionType } from './misc';
+import type { ApiChain, ApiLocalTransactionParams, ApiMyWalletCardType, ApiTransactionType } from './misc';
 
 /** A signed payment's identity and the on-chain condition that makes it unusable a second time */
 export type ApiProviderPaymentProof =
@@ -106,8 +106,8 @@ export interface ApiSubmitGasfullTransferOptions extends ApiTransactionCommonOpt
    * EVM and UTXO transfers price the fee again before signing and refuse with `FeeTooHigh` above this limit.
    * TON two-factor deposits keep the reviewed extension refill while the network fee remains an estimate. A Solana
    * token transfer opens the recipient's missing token account, whose rent its quote counts in the fee, only when
-   * `maxFee` is unset or at least that rent. The L1 data fee that OP Stack chains such as Base and Optimism charge on
-   * top is neither estimated nor capped.
+   * `maxFee` is unset or covers that rent. It refuses with `FeeTooHigh` when the rent cannot be fetched. The L1 data
+   * fee that OP Stack chains such as Base and Optimism charge on top is neither estimated nor capped.
    */
   maxFee?: bigint;
   noFeeCheck?: boolean;
@@ -131,6 +131,11 @@ export interface ApiCheckTransactionDraftResult {
   addressName?: string;
   isScam?: boolean;
   resolvedAddress?: string;
+  /**
+   * Set when the domain has no address in the chain of the transfer: the chain whose address `resolvedAddress` is. The
+   * recipient may have no access to that address in the chain of the transfer, so the UI warns about it.
+   */
+  domainAddressChain?: ApiChain;
   isToAddressNew?: boolean;
   isBounceable?: boolean;
   isMemoRequired?: boolean;

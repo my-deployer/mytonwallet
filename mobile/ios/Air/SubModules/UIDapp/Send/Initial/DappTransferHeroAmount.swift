@@ -38,7 +38,7 @@ func dappTransferHeroAmount(
     var totalUsd = Decimal.zero
     for tokenId in info.tokenOrder {
         // pTON repeats the Toncoin already included in the attached native amount.
-        guard tokenId != "ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez",
+        guard tokenId != STON_PTON_TOKEN_ID,
               let amount = info.tokenTotals[tokenId],
               let token = tokensByTokenId[tokenId],
               let priceUsd = token.priceUsd else { continue }

@@ -27,7 +27,7 @@ import WalletContext
         nil
     }
 
-    func priceImpactWarning(state: SwapEstimateModel) -> Double? {
+    func priceImpactWarning(state: SwapEstimateModel) -> SwapRateWarning? {
         nil
     }
 

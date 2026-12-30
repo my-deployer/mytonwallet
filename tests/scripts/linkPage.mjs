@@ -1,7 +1,9 @@
+import { TEST_PAGE_END } from './testPageEnd.mjs';
+
 // A page for the in-app browser cases: "Open the link" opens `href` in a new window or, with `open=navigation`,
-// navigates the page to it. In the web app's in-app browser, an iframe, a page reaches the app through the bridge,
-// as its connector does (`src/util/embeddedDappBridge/connector/connector.ts`)
-export function renderLinkPage(href, open) {
+// navigates the page to it. `title` names the page. In the web app's in-app browser, an iframe, a page reaches the app
+// through the bridge, as its connector does (`src/util/embeddedDappBridge/connector/connector.ts`)
+export function renderLinkPage(href, open, title) {
   const link = open === 'navigation'
     ? `<button id="link" type="button" onclick="location.href = this.dataset.href" data-href="${escapeAttribute(href)}">`
       + 'Open the link</button>'
@@ -22,9 +24,11 @@ if (window.parent !== window) {
 </script>`;
 
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Link page</title>
+<title>${escapeAttribute(title ?? 'Link page')}</title>
 <style>body{font:24px system-ui;margin:24px}#link{display:block;width:100%;padding:48px 16px;font:32px system-ui}</style>
-${link}`;
+<body hidden>
+${link}
+${TEST_PAGE_END}`;
 }
 
 function escapeAttribute(text) {

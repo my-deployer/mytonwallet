@@ -19,6 +19,9 @@ describe('parseTokenOperation', () => {
   const otherAddress = 'OtherAddress222222222222222222222222222222' as Address;
   const mintAddress = 'k7FaK87WHGVXzkaoHb7CdVPgkKDQhZ29VLDeBVbDfYn' as Address;
 
+  const userTokenAccount = 'UserTokenAccount333333333333333333333333333' as Address;
+  const tokenAccount = 'TokenAccount4444444444444444444444444444444' as Address;
+
   const staticAccountKeys = [userAddress, otherAddress, mintAddress];
 
   const baseMeta = {
@@ -89,7 +92,9 @@ describe('parseTokenOperation', () => {
       ],
     };
 
-    const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, [otherAddress, userAddress]);
+    const result = await parseTokenOperation(
+      'mainnet', txMeta as any, userAddress, [otherAddress, userAddress, mintAddress, userTokenAccount, tokenAccount],
+    );
 
     expect((result as any)?.transfers).toEqual([
       expect.objectContaining({ tokenId: `solana:${WSOL_MINT}`, amount: 2000n, isIncoming: true }),
@@ -118,7 +123,7 @@ describe('parseTokenOperation', () => {
     const txMeta = {
       ...baseMeta,
       preBalances: [10000000n, 2000000000n, 0n],
-      postBalances: [10000000n - 5000n, 1000000000n, 0n],
+      postBalances: [10000000n - 5000n + 1000000000n, 1000000000n, 0n],
       preTokenBalances: [
         { accountIndex: 1, mint: mintAddress, owner: userAddress, uiTokenAmount: { amount: '1000' } },
         { accountIndex: 0, mint: mintAddress, owner: otherAddress, uiTokenAmount: { amount: '0' } },
@@ -138,7 +143,7 @@ describe('parseTokenOperation', () => {
     ]);
   });
 
-  it('should show a burned token and the SOL paid with it as outgoing', async () => {
+  it('should leave a burned token and the SOL paid with it to the unparsed preview', async () => {
     const txMeta = {
       ...baseMeta,
       postBalances: [10000000n - 5000n - 1000000n, 10000000n + 1000000n, 0n],
@@ -152,10 +157,7 @@ describe('parseTokenOperation', () => {
 
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, staticAccountKeys);
 
-    expect((result as any)?.transfers).toEqual([
-      expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n, isIncoming: false }),
-      expect.objectContaining({ tokenId: 'solana:native', amount: 1000000n, isIncoming: false }),
-    ]);
+    expect(result).toBeUndefined();
   });
 
   describe('rent of a token account the transaction opens', () => {
@@ -170,13 +172,19 @@ describe('parseTokenOperation', () => {
     const userPaidRent = new Map([[3, rent]]);
     const metaWithUserBalance = (postBalance: bigint) => ({
       ...baseMeta,
-      preBalances: [10000000n, 10000000n, 0n, 0n],
-      postBalances: [postBalance, 10000000n, 0n, rent],
+      preBalances: [10000000n, 10000000n, 0n, 0n, 0n],
+      postBalances: [postBalance, 10000000n, 0n, rent, 0n],
       preTokenBalances: [userTokenBefore],
       postTokenBalances: [userTokenAfter, newRecipientAccount],
     });
     const parse = (txMeta: object, rentByAccountIndex: ReadonlyMap<number, bigint>) => (
-      parseTokenOperation('mainnet', txMeta as any, userAddress, staticAccountKeys, rentByAccountIndex)
+      parseTokenOperation(
+        'mainnet',
+        txMeta as any,
+        userAddress,
+        [...staticAccountKeys, tokenAccount, userTokenAccount],
+        rentByAccountIndex,
+      )
     );
 
     it('should show the rent of every further account opened for the same token as a transfer', async () => {
@@ -185,6 +193,7 @@ describe('parseTokenOperation', () => {
       };
       const result = await parse({
         ...metaWithUserBalance(10000000n - 5000n - 2n * rent),
+        postBalances: [10000000n - 5000n - 2n * rent, 10000000n, 0n, rent, rent],
         postTokenBalances: [
           { ...userTokenAfter, uiTokenAmount: { amount: '800' } },
           newRecipientAccount,
@@ -193,8 +202,9 @@ describe('parseTokenOperation', () => {
       }, new Map([[3, rent], [4, rent]]));
 
       expect((result as any)?.transfers).toEqual([
-        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 200n }),
-        expect.objectContaining({ tokenId: 'solana:native', amount: rent }),
+        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n, toAddress: otherAddress }),
+        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n, toAddress: secondRecipient.owner }),
+        expect.objectContaining({ tokenId: 'solana:native', amount: rent, toAddress: userTokenAccount }),
       ]);
       expect((result as any)?.networkFee).toBe(5000n + rent);
     });
@@ -224,7 +234,7 @@ describe('parseTokenOperation', () => {
     it('should show SOL as a transfer when the account the user opens does not receive a sent token', async () => {
       const existingRecipient = { ...newRecipientAccount, accountIndex: 1 };
       const notReceiving = [
-        { ...newRecipientAccount, mint: 'p2Yicb86aZig616Eav2VWG9vuXR5mEqhtzshZYBxzsV', uiTokenAmount: { amount: '5' } },
+        { ...newRecipientAccount, mint: 'p2Yicb86aZig616Eav2VWG9vuXR5mEqhtzshZYBxzsV', uiTokenAmount: { amount: '0' } },
         { ...newRecipientAccount, uiTokenAmount: { amount: '0' } },
       ];
 
@@ -237,10 +247,219 @@ describe('parseTokenOperation', () => {
 
         expect((result as any)?.transfers).toEqual([
           expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n }),
-          expect.objectContaining({ tokenId: 'solana:native', amount: rent }),
+          expect.objectContaining({ tokenId: 'solana:native', amount: rent, toAddress: tokenAccount }),
         ]);
         expect((result as any)?.networkFee).toBe(5000n);
       }
+    });
+  });
+
+  describe('recipients of what the user sends', () => {
+    const pool = 'Pool666666666666666666666666666666666666666' as Address;
+    const accountKeys = [userAddress, otherAddress, pool, tokenAccount, userTokenAccount];
+    const lpMint = '29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2';
+
+    type Change = [address: Address, change: bigint, mint?: string];
+
+    function parseChanges(solChanges: Change[], tokenChanges: Change[] = [], extraMeta: object = {}) {
+      const before = 10_000_000_000n;
+      const getTokenBalances = (isAfter: boolean) => tokenChanges.map(([owner, change, mint = mintAddress], index) => ({
+        accountIndex: index, mint, owner, uiTokenAmount: { amount: String(before + (isAfter ? change : 0n)) },
+      }));
+      const unrelated = [{ accountIndex: 3, mint: mintAddress, owner: pool, uiTokenAmount: { amount: '1' } }];
+
+      return parseTokenOperation('mainnet', {
+        fee: 5000n,
+        preBalances: accountKeys.map(() => before),
+        postBalances: accountKeys.map((key) => solChanges.reduce(
+          (balance, [address, change]) => (address === key ? balance + change : balance),
+          key === userAddress ? before - 5000n : before,
+        )),
+        preTokenBalances: [...unrelated, ...getTokenBalances(false)],
+        postTokenBalances: [...unrelated, ...getTokenBalances(true)],
+        ...extraMeta,
+      } as any, userAddress, accountKeys);
+    }
+
+    it('should name the account that gains the sent asset instead of the first one in the balances', async () => {
+      const result = await parseChanges(
+        [[userAddress, -5000000n], [pool, 5000000n]], [[userAddress, -100n], [otherAddress, 100n]],
+      );
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n, toAddress: otherAddress }),
+        expect.objectContaining({ tokenId: 'solana:native', amount: 5000000n, toAddress: pool }),
+      ]);
+    });
+
+    it('should show every recipient of an asset with what it gains, the largest first', async () => {
+      const result = await parseChanges([], [[userAddress, -1000n], [pool, 30n], [otherAddress, 970n]]);
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ amount: 970n, toAddress: otherAddress, normalizedAddress: otherAddress }),
+        expect.objectContaining({ amount: 30n, toAddress: pool, normalizedAddress: pool }),
+      ]);
+    });
+
+    it('should show a deposit that mints its receipt to the pool', async () => {
+      const result = await parseChanges([], [[userAddress, -100n], [pool, 100n], [pool, 90n, lpMint]]);
+
+      expect((result as any)?.transfers).toEqual([expect.objectContaining({ amount: 100n, toAddress: pool })]);
+    });
+
+    it('should show a transfer when another account pays the rent of an account it opens', async () => {
+      const result = await parseChanges(
+        [[pool, -ATA_RENT], [tokenAccount, ATA_RENT]], [[userAddress, -100n], [otherAddress, 100n]],
+      );
+
+      expect((result as any)?.transfers).toEqual([expect.objectContaining({ amount: 100n, toAddress: otherAddress })]);
+    });
+
+    // `tokenAccount` holds the wrapped SOL of the pool, `userTokenAccount` that of the user
+    it.each<{ name: string; sol: Change[]; wrapped: Change[]; expected: Change[] }>([
+      {
+        name: 'the user wraps more SOL to pay with it',
+        sol: [[userAddress, -3000000000n], [userTokenAccount, -2000000000n], [tokenAccount, 5000000000n]],
+        wrapped: [[userAddress, -2000000000n], [pool, 5000000000n]],
+        expected: [[pool, 5000000000n]],
+      },
+      {
+        name: 'the wrapped SOL of the user is paid out as SOL',
+        sol: [[userTokenAccount, -2000000000n], [otherAddress, 2000000000n]],
+        wrapped: [[userAddress, -2000000000n]],
+        expected: [[otherAddress, 2000000000n]],
+      },
+      {
+        name: 'the user wraps SOL for two pools',
+        sol: [[userAddress, -5000000000n], [tokenAccount, 3000000000n], [userTokenAccount, 2000000000n]],
+        wrapped: [[pool, 3000000000n], [otherAddress, 2000000000n]],
+        expected: [[pool, 3000000000n], [otherAddress, 2000000000n]],
+      },
+      {
+        name: 'the user closes the wrapped SOL account after a deposit with a tip',
+        sol: [
+          [userAddress, ATA_RENT - 5000001000n], [userTokenAccount, -ATA_RENT], [tokenAccount, 5000000000n],
+          [otherAddress, 1000n],
+        ],
+        wrapped: [[pool, 5000000000n]],
+        expected: [[pool, 5000000000n], [otherAddress, 1000n]],
+      },
+    ])('should name the recipients of SOL when $name', async ({ sol, wrapped, expected }) => {
+      const accountIndexes = new Map([[userAddress, 4], [pool, 3], [otherAddress, 4]]);
+      const getWrapped = (isAfter: boolean) => wrapped.map(([owner, change]) => ({
+        accountIndex: accountIndexes.get(owner),
+        mint: WSOL_MINT,
+        owner,
+        uiTokenAmount: { amount: String(2000000000n + (isAfter ? change : 0n)) },
+      }));
+
+      const result = await parseChanges(sol, [], {
+        preTokenBalances: getWrapped(false), postTokenBalances: getWrapped(true),
+      });
+
+      expect((result as any)?.transfers).toEqual(expected.map(([toAddress, amount]) => (
+        expect.objectContaining({ tokenId: 'solana:native', amount, toAddress })
+      )));
+    });
+
+    it.each<{ name: string; sol?: Change[]; tokens?: Change[]; extraMeta?: object }>([
+      {
+        name: 'a pool that takes the token pays SOL to another account',
+        sol: [[pool, -500000000n], [otherAddress, 500000000n]],
+        tokens: [[userAddress, -100n], [pool, 100n]],
+      },
+      {
+        name: 'a pool that takes the token pays SOL to an account the user sends dust to',
+        sol: [[userAddress, -1n], [pool, -500000000n], [otherAddress, 500000001n]],
+        tokens: [[userAddress, -100n], [pool, 100n]],
+      },
+      {
+        name: 'the receipt of a deposit goes to another account',
+        tokens: [[userAddress, -100n], [pool, 100n], [otherAddress, 90n, lpMint]],
+      },
+      {
+        name: 'the pool that takes the token pays out another token',
+        tokens: [[userAddress, -100n], [pool, 100n], [pool, -90n, lpMint], [otherAddress, 90n, lpMint]],
+      },
+      {
+        name: 'the receipt of a deposit goes to an account the user sends dust to',
+        tokens: [[userAddress, -101n], [pool, 100n], [otherAddress, 1n], [otherAddress, 90n, lpMint]],
+      },
+      {
+        name: 'other accounts gain more SOL than the user sends and one rent',
+        sol: [[userAddress, -5000000000n], [pool, 5000000000n], [otherAddress, 5000000n]],
+      },
+      {
+        name: 'the token is burned and SOL is paid out for it',
+        sol: [[pool, -500000000n], [otherAddress, 500000000n]],
+        tokens: [[userAddress, -100n]],
+      },
+      {
+        name: 'another account pays the recipient of the token too',
+        tokens: [[userAddress, -100n], [otherAddress, 150n], [pool, -50n]],
+      },
+      { name: 'a part of the token is withheld', tokens: [[userAddress, -100n], [otherAddress, 99n]] },
+      { name: 'nobody gains the token', tokens: [[userAddress, -100n]] },
+      {
+        name: 'the recipient of a token has no owner in the answer',
+        tokens: [[userAddress, -100n], [undefined as any, 100n]],
+      },
+      {
+        name: 'the recipient of SOL is missing from the account keys',
+        extraMeta: {
+          preBalances: [2000000n, 0n, 0n, 0n, 0n, 0n],
+          postBalances: [2000000n - 1000000n - 5000n, 0n, 0n, 0n, 0n, 1000000n],
+        },
+      },
+    ])('should leave a transaction to the unparsed preview when $name', async ({ sol = [], tokens, extraMeta }) => {
+      expect(await parseChanges(sol, tokens, extraMeta)).toBeUndefined();
+    });
+
+    it('should name the recipient from an address lookup table', async () => {
+      const result = await parseChanges([], [], {
+        preBalances: [2000000n, 0n, 0n, 0n, 0n, 0n],
+        postBalances: [2000000n - 1000000n - 5000n, 0n, 0n, 0n, 0n, 1000000n],
+        loadedAddresses: { writable: [mintAddress], readonly: [lpMint] },
+      });
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ tokenId: 'solana:native', amount: 1000000n, toAddress: mintAddress }),
+      ]);
+    });
+
+    it('should credit SOL to the token account that holds it, not to the owner of that account', async () => {
+      const heldToken = { accountIndex: 3, mint: mintAddress, owner: otherAddress, uiTokenAmount: { amount: '1' } };
+      const result = await parseChanges([[userAddress, -5000000n], [tokenAccount, 5000000n]], [], {
+        preTokenBalances: [heldToken], postTokenBalances: [heldToken],
+      });
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ tokenId: 'solana:native', amount: 5000000n, toAddress: tokenAccount }),
+      ]);
+    });
+
+    it('should show wrapped SOL the user receives as wrapped SOL when another account receives some too', async () => {
+      const result = await parseChanges([[tokenAccount, -100n], [userTokenAccount, 100n]], [], {
+        preTokenBalances: [
+          { accountIndex: 3, mint: WSOL_MINT, owner: pool, uiTokenAmount: { amount: '100' } },
+        ],
+        postTokenBalances: [
+          { accountIndex: 4, mint: WSOL_MINT, owner: userAddress, uiTokenAmount: { amount: '60' } },
+          { accountIndex: 4, mint: WSOL_MINT, owner: otherAddress, uiTokenAmount: { amount: '40' } },
+        ],
+      });
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ tokenId: `solana:${WSOL_MINT}`, amount: 60n, fromAddress: pool }),
+      ]);
+    });
+
+    it('should name the account that pays the most of what the user receives', async () => {
+      const result = await parseChanges([], [[userAddress, 51n], [pool, -1n], [otherAddress, -50n]]);
+
+      expect((result as any)?.transfers).toEqual([
+        expect.objectContaining({ amount: 51n, isIncoming: true, fromAddress: otherAddress }),
+      ]);
     });
   });
 
