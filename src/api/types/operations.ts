@@ -140,6 +140,8 @@ export interface ApiPerpsOrderOperation extends ApiOperationBase<
     withdrawalAmount?: string;
     /** The gross USDC a reduce asked to withdraw, the most a withdrawal resumed before `withdrawalAmount` is known sends */
     withdrawalRequestedAmount?: string;
+    /** The invested USDC a reduce asked to take off the position. Records of older versions lack it. */
+    reducedCollateral?: string;
     /** The size the order was built with, which a fill read after a lost response or a restart is checked against */
     submittedSize?: string;
     result?: {

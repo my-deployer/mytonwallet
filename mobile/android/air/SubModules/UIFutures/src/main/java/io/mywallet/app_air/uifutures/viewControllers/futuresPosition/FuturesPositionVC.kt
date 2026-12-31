@@ -657,11 +657,11 @@ class FuturesPositionVC(context: Context, val coin: String) :
         // Whether there is a position is known once the account's positions are read
         if (PerpsStore.snapshotFor(displayedAccount.accountId) == null) return false
         val position = positionVM.position
-        // A reduce records what should reach the wallet as its amount, so the margin it took out is its requested
-        // withdrawal
-        val amount =
-            (if (order.kind == PERPS_QUOTE_REDUCE) order.withdrawalRequestedAmount else null)
-                ?.toDoubleOrNull() ?: order.amount.toDoubleOrNull() ?: 0.0
+        // A reduce records what should reach the wallet as its amount. An order of an older version keeps the margin it
+        // took out as its requested withdrawal.
+        val reduced = order.reducedCollateral ?: order.withdrawalRequestedAmount
+        val amount = (if (order.kind == PERPS_QUOTE_REDUCE) reduced else null)
+            ?.toDoubleOrNull() ?: order.amount.toDoubleOrNull() ?: 0.0
         when {
             isPerpsMarginChange(order.kind) -> {
                 position ?: return false

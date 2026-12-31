@@ -85,6 +85,14 @@ function resolveTargetCollateral({
   return draft.close ? Big(0) : target;
 }
 
+/** Whether the draft closes or reduces its position, which only frees margin and takes nothing from the wallet */
+export function isPerpsDraftReleasing({ asset, draft, position }: PerpsDraftAmountContext) {
+  if (!position || draft.leverageOnly) return false;
+
+  const target = resolveTargetCollateral({ asset, draft, position });
+  return target.eq(0) || target.lt(position.collateral);
+}
+
 /** The book's spendable HyperCore USDC from `spendableUsdcByDex`; a missing or malformed figure spends nothing. */
 export function readPerpsSpendableUsdc(spendableUsdcByDex: Record<string, string> | undefined, dex: string): string {
   return readPositiveDecimal(spendableUsdcByDex?.[dex])?.toFixed() ?? '0';
@@ -635,6 +643,65 @@ export function minimumIncreaseCollateral(price: Big, leverage: number, szDecima
   return size.mul(price).div(leverage).round(6, Big.roundUp);
 }
 
+/**
+ * A lower target takes its share of the invested collateral off the size, in whole lots rounded up. Hyperliquid frees
+ * the same share of the isolated margin, which also holds the profit or loss.
+ */
+function getPerpsReduction(position: ApiPerpsAccountPosition, target: Big, szDecimals: number) {
+  const { collateral, size: positionSize, raw } = position;
+  const lotsPerCoin = Big(10).pow(szDecimals);
+  const lots = Big(collateral).minus(target).mul(positionSize).mul(lotsPerCoin).div(collateral);
+  // The tolerance keeps the rounding of the division from adding a lot
+  const size = lots.minus('1e-8').round(0, Big.roundUp).div(lotsPerCoin);
+
+  return { size, releasedMargin: size.mul(raw.marginUsed).div(positionSize).round(6, Big.roundDown) };
+}
+
+/**
+ * Refuses a reduction that leaves less than the least margin, frees no more than the bridge fee or sells less than $10.
+ * The limits hold for the margin, and are named in the invested collateral that the input edits. A limit is named only
+ * if an amount in whole cents, as the input takes them, passes it and the other two.
+ */
+function assertPerpsReduction(
+  quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, position: ApiPerpsAccountPosition,
+  reduction: ReturnType<typeof getPerpsReduction>, minPositionMargin: Big,
+) {
+  const { collateral, size: positionSize, raw: { marginUsed } } = position;
+  const { szDecimals } = asset;
+  // Hyperliquid refuses a reduce-only order worth under the same $10 at its limit, which the build sets within the room
+  // to the worst price
+  const limit = getPerpsReviewedLimitPrice(
+    Big(quote.referencePrice!), szDecimals, isPerpsQuoteBuying(quote), getPerpsBuildSlippage(quote, asset),
+  );
+  const getError = ({ size, releasedMargin }: typeof reduction) => {
+    if (Big(positionSize).minus(size).mul(marginUsed).lt(minPositionMargin.mul(positionSize))) return 'margin';
+    if (releasedMargin.lte(PERPS_CCTP_FORWARD_FEE_USDC)) return 'fee';
+    return size.mul(limit).lt(minPositionMargin) ? 'order' : undefined;
+  };
+  const isAccepted = (target: Big) => !getError(getPerpsReduction(position, target, szDecimals));
+  // The size of `margin` at the position's share, in whole lots rounded up
+  const getSize = (margin: Big) => margin.mul(positionSize).div(marginUsed).round(szDecimals, Big.roundUp);
+  const getCollateral = (size: Big) => size.mul(collateral).div(positionSize);
+
+  const error = getError(reduction);
+  if (!error) return;
+
+  if (error === 'margin') {
+    const minimumAmount = getCollateral(getSize(minPositionMargin));
+    throw Object.assign(new Error('PerpsAmountTooSmall'), isAccepted(minimumAmount.round(2, Big.roundUp))
+      && { minimumAmount: minimumAmount.toFixed(), isMinimumExclusive: false });
+  }
+
+  // The released margin is rounded down to 6 digits, so this is the least that exceeds the fee
+  const feeSize = getSize(Big(PERPS_CCTP_FORWARD_FEE_USDC).plus('0.000001'));
+  if (error === 'order' || feeSize.mul(limit).lt(minPositionMargin)) throw new Error('PerpsOrderTooSmall');
+
+  const refusedSize = feeSize.minus(Big(10).pow(-szDecimals));
+  const refusedAmount = Big(collateral).minus(getCollateral(refusedSize)).round(2, Big.roundUp);
+  throw Object.assign(new Error('PerpsAmountTooSmall'), isAccepted(refusedAmount.minus('0.01'))
+    && { minimumReduction: Big(collateral).minus(refusedAmount).round(2, Big.roundUp).toFixed() });
+}
+
 /** Resolve target collateral into the backend's gross USDC resize intent. */
 export function resolvePerpsDraft(params: {
   accountId: string;
@@ -679,7 +746,8 @@ export function resolvePerpsDraft(params: {
   if ((target.lt(0) && !params.requestedKind) || (!position && target.lte(0))) {
     throw new Error('PerpsInvalidAmount');
   }
-  if (position && oldCollateral.lte(0) && !draft.close && !params.requestedKind) {
+  if (position && oldCollateral.lte(0) && !draft.close
+    && (!params.requestedKind || params.requestedKind === 'reduce')) {
     throw new Error('PerpsPositionChanged');
   }
   const delta = target.minus(oldCollateral);
@@ -708,22 +776,16 @@ export function resolvePerpsDraft(params: {
   const depositFee = fromBalance ? Big(0) : fee;
   const deposit = budget && !fromBalance ? Big(budget.depositAmount) : delta.plus(depositFee).round(6, Big.roundUp);
   const payment = kind === 'open' || kind === 'increase' ? deposit : Big(0);
-  const released = delta.abs().round(6, Big.roundDown);
+  const reduction = position && kind === 'reduce' ? getPerpsReduction(position, target, asset.szDecimals) : undefined;
   let tradeSize: Big;
   if (kind === 'close') {
     tradeSize = oldSize;
-  } else if (kind === 'reduce') {
-    const mid = Number(asset.context.midPx ?? asset.context.markPx);
-    const lotsPerCoin = 10 ** asset.szDecimals;
-    // Match the build's ceilHyperliquidPerpsSize tolerance at whole-lot boundaries.
-    tradeSize = Big(Math.ceil(Number(released) * leverage / mid * lotsPerCoin - 1e-8)).div(lotsPerCoin);
+  } else if (reduction) {
+    tradeSize = reduction.size;
   } else {
     tradeSize = payment.gt(0)
       ? (budget ? target : payment.minus(depositFee)).mul(leverage).div(price).round(asset.szDecimals, Big.roundDown)
       : Big(0);
-  }
-  if (kind === 'reduce' && released.lte(fee)) {
-    throw Object.assign(new Error('PerpsAmountTooSmall'), { minimumReduction: fee.toFixed() });
   }
   if (!fromBalance && params.availableUsdc !== undefined && payment.gt(params.availableUsdc)) {
     throw new Error('PerpsInsufficientUsdc');
@@ -736,8 +798,7 @@ export function resolvePerpsDraft(params: {
     (kind === 'open' && payment.lt(params.depositLimits.minOpenDepositUsdc))
     || (kind === 'increase' && !payment.gt(params.depositLimits.minIncreaseDepositUsdc))
   );
-  const isMarginTooSmall = (kind === 'open' || kind === 'increase' || kind === 'reduce')
-    && targetMargin.lt(minPositionMargin);
+  const isMarginTooSmall = (kind === 'open' || kind === 'increase') && targetMargin.lt(minPositionMargin);
   // An increase's own order has the same $10 notional floor as an open.
   const orderNotional = tradeSize.mul(price).round(2);
   const isOrderTooSmall = kind === 'increase' && orderNotional.lt(minPositionMargin);
@@ -790,6 +851,7 @@ export function resolvePerpsDraft(params: {
     inputAmount: target.round(6, Big.roundDown).toFixed(),
     collateral: target.toFixed(),
     previousCollateral: position?.collateral,
+    ...(reduction && { estimatedCollateral: oldCollateral.mul(targetSize).div(oldSize).round(6).toFixed() }),
     previousFunding: position?.funding,
     equity: position?.equity,
     profitLoss: position?.raw.unrealizedPnl,
@@ -811,15 +873,7 @@ export function resolvePerpsDraft(params: {
   };
   if (fromBalance) quote.funding = 'balance';
   applyPerpsWorstPrice(quote, asset, draft.slippage);
-  // Hyperliquid refuses a reduce-only order worth under the same $10 at its limit. The build sizes the order at the
-  // mid, which the catalogue's mark can lag, and sets its limit within the room to the worst price. A move of the
-  // price before the build moves both.
-  if (kind === 'reduce') {
-    const limit = getPerpsReviewedLimitPrice(
-      Big(quote.referencePrice!), asset.szDecimals, isPerpsQuoteBuying(quote), getPerpsBuildSlippage(quote, asset),
-    );
-    if (tradeSize.mul(limit).lt(minPositionMargin)) throw new Error('PerpsOrderTooSmall');
-  }
+  if (position && reduction) assertPerpsReduction(quote, asset, position, reduction, minPositionMargin);
   // Execution narrows this to the room left before `quote.worstPrice`
   const common = { chain: asset.chain, address, asset: asset.id, slippage: Number(PERPS_BUILD_PRICE_TOLERANCE) };
   const funding = fromBalance ? { fundingSource: 'balance' as const } : undefined;
@@ -844,8 +898,9 @@ export function resolvePerpsDraft(params: {
   } else if (kind !== 'unchanged') {
     quote.modify = {
       ...common,
-      depositAmount: reducing ? released.toFixed() : payment.toFixed(),
+      depositAmount: (reduction?.releasedMargin ?? payment).toFixed(),
       reduceOnly: reducing,
+      ...(reduction && { size: tradeSize.toFixed() }),
       ...funding,
     };
   }
@@ -1000,7 +1055,7 @@ export function isPerpsQuoteBuying(quote: Pick<ApiPerpsQuote, 'kind' | 'side'>) 
 }
 
 /**
- * Reject an order once the market reaches the reviewed worst price. A reduction is sized at the current mid,
+ * Reject an order once the market reaches the reviewed worst price. A reduction is priced from the current mid,
  * so its slippage can use only the room left between that mid and the reviewed limit.
  */
 export function getPerpsBuildSlippage(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset): number | undefined {
@@ -1043,7 +1098,10 @@ function getPerpsOrderReference(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset
   return Big(quote.kind === 'open' ? quote.referencePrice ?? mid : mid);
 }
 
-/** Bounds the signed or estimated quantity by the reviewed collateral intent, including one lot of rounding. */
+/**
+ * Bounds the signed or estimated quantity by the reviewed collateral intent, including one lot of rounding. A reduction
+ * sells exactly the reviewed size.
+ */
 export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, quantity: string) {
   const size = Big(quantity);
   if (size.lte(0)) throw new Error('PerpsAmountTooSmall');
@@ -1051,24 +1109,25 @@ export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsList
     if (!quote.previousSize || !size.eq(quote.previousSize)) throw new Error('PerpsReviewChanged');
     return;
   }
-  const reducing = quote.kind === 'reduce';
+  if (quote.kind === 'reduce') {
+    if (!quote.orderSize || !quote.previousSize || !size.eq(quote.orderSize) || size.gte(quote.previousSize)) {
+      throw new Error('PerpsReviewChanged');
+    }
+    return;
+  }
   // Balance and swap deposits post the whole payment. A CCTP deposit posts its credit after the bridge fee.
   const postsFullMargin = quote.funding === 'balance' || isPerpsSwapFunding(quote.funding);
 
-  const collateral = reducing ? Big(quote.modify?.depositAmount ?? '0')
-    : quote.spendBudget ? Big(quote.inputAmount)
-      : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
+  const collateral = quote.spendBudget ? Big(quote.inputAmount)
+    : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
 
   const reference = getPerpsOrderReference(quote, asset);
   const referenceSize = collateral.mul(quote.leverage).div(reference);
   const slippage = Big(PERPS_REVIEW_PRICE_TOLERANCE);
   const lot = Big(10).pow(-asset.szDecimals);
   const minimum = referenceSize.div(Big(1).plus(slippage)).minus(lot);
-  const maximum = referenceSize.div(Big(1).minus(slippage)).plus(reducing ? lot : 0);
-  if (collateral.lte(0) || size.lt(minimum) || size.gt(maximum)
-    || (reducing && (!quote.previousSize || size.gte(quote.previousSize)))) {
-    throw new Error('PerpsReviewChanged');
-  }
+  const maximum = referenceSize.div(Big(1).minus(slippage));
+  if (collateral.lte(0) || size.lt(minimum) || size.gt(maximum)) throw new Error('PerpsReviewChanged');
 }
 
 type PerpsWireOrder = {

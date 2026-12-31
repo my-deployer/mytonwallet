@@ -12,6 +12,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -278,6 +279,44 @@ class FuturesReceiptTest {
         assertEquals("error PerpsPositionChanged", failed.statusMessage)
         assertEquals(15.0, failed.summaryAmount!!, 1e-9)
         assertNull(failed.summaryPreviousMargin)
+    }
+
+    @Test
+    fun aReductionShowsTheInvestedAmountsOfItsReviewFromActivityAndFromItsOrder() {
+        val reviewed = quote(PERPS_QUOTE_REDUCE).copy(
+            previousCollateral = "100",
+            collateral = "75",
+            estimatedCollateral = "75",
+            size = "0.0015"
+        )
+        val operation = operation(PERPS_QUOTE_REDUCE, "completed", "finished", quote = reviewed)
+
+        fun assertInvested(before: Double, after: Double, trade: MApiPerpsFill) {
+            val receipts = listOf(
+                FuturesReceipt.fromFill(
+                    trade,
+                    localize = { it },
+                    reviewedQuote = reviewed,
+                    asset = null
+                ),
+                FuturesReceipt.fromOperation(
+                    operation,
+                    asset = null,
+                    fill = trade,
+                    localize = { it },
+                    errorText = { "error $it" }
+                )!!
+            )
+            receipts.forEach {
+                assertEquals(before, it.summaryPreviousMargin!!, 1e-9)
+                assertEquals(after, it.summaryAmount!!, 1e-9)
+            }
+        }
+
+        val reduced = fill("reduced", collateralBefore = "180", collateralAfter = "135")
+        assertInvested(100.0, 75.0, reduced.copy(sizeAfter = "0.00150"))
+        // Less than the reviewed size was sold
+        assertInvested(180.0, 162.0, reduced.copy(collateralAfter = "162", sizeAfter = "0.0018"))
     }
 
     private fun marginReceipt(status: String) = FuturesReceipt.fromFill(

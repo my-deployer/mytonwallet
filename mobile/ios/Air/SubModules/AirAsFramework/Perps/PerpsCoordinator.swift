@@ -1958,8 +1958,9 @@ extension PerpsOrderPrefill {
     init(changing collateral: String, by order: ApiOperation.PerpsOrder) {
         let locale = Locale(identifier: "en_US_POSIX")
         let current = Decimal(string: collateral, locale: locale) ?? 0
-        // The `amount` of a reduce is what should reach the wallet, with the profit or loss and without the fees
-        let change = (order.kind == "reduce" ? order.withdrawalRequestedAmount : order.amount)
+        // The `amount` of a reduce is what should reach the wallet, with the profit or loss and without the fees.
+        // An order of an older version keeps the collateral as its requested withdrawal.
+        let change = (order.kind == "reduce" ? order.reducedCollateral ?? order.withdrawalRequestedAmount : order.amount)
             .flatMap { Decimal(string: $0, locale: locale) } ?? 0
         let target = order.kind == "reduce" ? max(current - change, 0) : current + change
         self.init(amount: "\(target)", leverage: nil, depositTokenId: order.deposit?.tokenId)

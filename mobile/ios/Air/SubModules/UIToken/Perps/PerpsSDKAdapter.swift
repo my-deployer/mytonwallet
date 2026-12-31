@@ -683,7 +683,11 @@ import WalletContext
             operation.receiptDetails?.receiveAmount
         }
         let price = (fill?.px ?? operation.averagePrice).map { PerpsFormatting.price($0, sizeDecimals: asset.szDecimals) } ?? "—"
-        let previous = PerpsPositionChange(margin: PerpsFormatting.centsBaseCurrency(fill?.collateralBefore ?? quote.previousCollateral),
+        // A reduction that sold the reviewed size leaves the reviewed amount invested. The journal adds profit or loss.
+        let sizeAfter = decimal(fill?.resolvedSizeAfter).map { abs($0) }
+        let reducedCollateral = operation.kind == "reduce" && sizeAfter != nil && sizeAfter == decimal(quote.size) ? quote.estimatedCollateral : nil
+        let journalCollateralBefore = reducedCollateral == nil ? fill?.collateralBefore : nil
+        let previous = PerpsPositionChange(margin: PerpsFormatting.centsBaseCurrency(journalCollateralBefore ?? quote.previousCollateral),
             positionSize: PerpsFormatting.positionMoney(fill?.resolvedNotionalBefore ?? quote.previousNotional),
             liquidationPrice: nil)
         var pnl = PerpsFormatting.baseCurrencyProfitLoss(fill?.realizedPnl, isRounded: true)
@@ -706,7 +710,7 @@ import WalletContext
             direction: fill?.positionSide ?? quote.side, leverage: fill?.leverage ?? quote.leverage,
             // With its cents, as Invested
             margin: PerpsFormatting.centsBaseCurrency(isClose ? fill?.realizedPnl ?? (canUseEstimate ? quote.profitLoss : nil)
-                : fill?.collateralAfter ?? position?.collateral ?? (canUseEstimate ? quote.estimatedCollateral ?? quote.collateral : nil)),
+                : reducedCollateral ?? fill?.collateralAfter ?? position?.collateral ?? (canUseEstimate ? quote.estimatedCollateral ?? quote.collateral : nil)),
             timestamp: fill?.time ?? operation.createdAt,
             positionSize: isClose ? PerpsFormatting.positionMoney(fill?.resolvedNotionalBefore ?? quote.previousNotional)
                 : (fill?.resolvedNotionalAfter ?? position?.raw.positionValue).map { PerpsFormatting.positionMoney($0) }

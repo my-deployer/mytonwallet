@@ -6,7 +6,7 @@ import { Big } from '../../lib/big.js';
 import buildClassName from '../../util/buildClassName';
 import { toLatinDigits } from '../../util/nativeDigits';
 import { saveCaretPosition } from '../../util/saveCaretPosition';
-import { buildContentHtml } from './helpers/buildContentHtml';
+import { buildContentHtml, SUFFIX_DELIMITER } from './helpers/buildContentHtml';
 
 import { useCombinedRefs } from '../../hooks/useCombinedRef';
 import useFlag from '../../hooks/useFlag';
@@ -44,6 +44,8 @@ type OwnProps = {
 };
 
 const MIN_LENGTH_FOR_SHRINK = 5;
+const COMMA_GROUPED_NUMBER_REGEX = /^\d{1,3}(,\d{3})+(\.\d+)?$/;
+const POINT_GROUPED_NUMBER_REGEX = /^\d{1,3}(\.\d{3})+(,\d+)?$/;
 
 function RichNumberInput({
   ref,
@@ -107,9 +109,9 @@ function RichNumberInput({
     // for the value `1` or `1.5`. Rewriting the field from the value would eat what has just been typed, so such
     // text is kept. Without focus the value wins, because it may have been set from outside, for example by a
     // percent button. `handleBlur` applies the same rule when the focus leaves.
-    const shouldKeepTypedText = Boolean(newText)
-      && document.activeElement === inputRef.current
-      && isSameNumber(textRef.current, newText);
+    // A lone point starts a fraction and has no value yet.
+    const shouldKeepTypedText = document.activeElement === inputRef.current
+      && (newText ? isSameNumber(textRef.current, newText) : textRef.current === '.');
 
     if (!shouldKeepTypedText) {
       updateHtml(newText);
@@ -122,16 +124,15 @@ function RichNumberInput({
   }, [prefix, suffix, decimals]);
 
   function handleChange(e: React.FormEvent<HTMLDivElement>) {
-    const newText = clearText(e.currentTarget.textContent ?? undefined);
+    const typedText = removeSuffix(e.currentTarget.textContent ?? '', suffix);
+    const newText = parseTypedText(typedText, textRef.current);
 
-    updateHtml(newText);
+    // The field never shows a text that the form has not got, so a text that is no number gives way to the previous one
+    updateHtml(newText ?? textRef.current);
 
-    if (newText !== textRef.current) {
+    if (newText !== undefined && newText !== textRef.current) {
       textRef.current = newText;
-
-      if (onChange && isValidValue(newText)) {
-        onChange(newText);
-      }
+      onChange?.(newText === '.' ? '' : newText);
     }
   }
 
@@ -245,8 +246,31 @@ function clearText(text?: string) {
   );
 }
 
-function isValidValue(text: string) {
-  return !Number.isNaN(Number(text));
+/** Keeps the digits and the points of a token symbol, such as `1INCH` or `USDC.e`, out of the number */
+function removeSuffix(text: string, suffix: string) {
+  const delimiterIndex = suffix ? text.lastIndexOf(SUFFIX_DELIMITER) : -1;
+  if (delimiterIndex === -1) return text;
+
+  const number = text.slice(0, delimiterIndex);
+  const rest = text.slice(delimiterIndex + 1);
+  if (rest.includes(suffix)) return number + rest.replace(suffix, '');
+
+  // Backspace has eaten the end of the suffix
+  return suffix.startsWith(rest) ? number : text;
+}
+
+/** Returns `undefined` for a text that is no number */
+function parseTypedText(text: string, previousText: string) {
+  const plainText = toLatinDigits(text).replace(/٫/g, '.').replace(/[^\d.,]/g, '');
+  if (plainText.replace(/\d/g, '').length < 2) return clearText(text);
+
+  // A separator typed into a number adds no digits. It must not regroup the number, as `1.2345` into `1.234,5`.
+  if (plainText.replace(/\D/g, '') === previousText.replace(/\D/g, '')) return undefined;
+
+  if (COMMA_GROUPED_NUMBER_REGEX.test(plainText)) return clearText(plainText.replace(/,/g, ''));
+  if (POINT_GROUPED_NUMBER_REGEX.test(plainText)) return clearText(plainText.replace(/\./g, ''));
+
+  return undefined;
 }
 
 function isSameNumber(text: string, other: string) {

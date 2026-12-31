@@ -623,8 +623,8 @@ export type ApiPerpsGetAssetChartRequest = {
 /**
  * Quote for the order ticket, before `/perps/position/build` or `/perps/position/modify/build`.
  * An open or increase sends `depositAmount`: the credit after the 0.2 fee is the margin, or the whole amount with
- * `fundingSource: 'balance'`, and the order notional is that margin times leverage. A reduce sends `depositAmount`
- * as the margin to release, which sizes its order; what the order frees is withdrawn to Arbitrum.
+ * `fundingSource: 'balance'`, and the order notional is that margin times leverage. A reduce sends the `size` to sell
+ * and, as `depositAmount`, the margin that size frees, which is withdrawn to Arbitrum.
  */
 export type ApiPerpsEstimatePositionRequest = {
   /** Review of a fixed-credit increase funded by a swap deposit only: reserve the live quote for the build */
@@ -973,14 +973,16 @@ export type ApiPerpsBuildModifyPositionRequest = {
    * Gross USDC. On an increase, a CCTP deposit strictly above `limitsByChain.minIncreaseDepositUsdc`:
    * the credit after the 0.2 fee is added margin, and the order is that margin times the position leverage.
    * The position must still hold `limitsByChain.minPositionMarginUsdc`.
-   * On a reduce, the margin to release and the gross USDC withdrawn to Arbitrum (must exceed the
-   * 0.2 fee). With `leverage`, the gross from `/perps/position/modify/estimate`: a positive amount
+   * On a reduce, the margin that `size` frees and the gross USDC withdrawn to Arbitrum (must exceed the
+   * 0.2 fee), which the build does not receive. With `leverage`, the gross from `/perps/position/modify/estimate`: a positive amount
    * is bridged and added to the isolated position before `updateLeverage`. `"0"` needs no top-up.
    */
   depositAmount?: number | string;
   /** The USDC reviewed for a leverage change with `fundingSource: 'balance'`, added to an isolated position. */
   marginAmount?: string;
   reduceOnly?: boolean;
+  /** Only with `reduceOnly`: the reviewed contracts to sell. The signed order must have exactly this size. */
+  size?: string;
   price?: string;
   slippage?: number;
   needsBuilderApproval?: boolean;

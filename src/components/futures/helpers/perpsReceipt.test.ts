@@ -71,6 +71,27 @@ it('opens a margin receipt without a local quote and only shows the new collater
   });
 });
 
+it('a reduction reads the invested amounts of its review, and one that sold less those of the journal', () => {
+  // A quarter of a position with $100 invested and $80 of profit
+  const reviewed = {
+    ...quote, kind: 'reduce', previousCollateral: '100', collateral: '75', estimatedCollateral: '75', size: '0.0015',
+  } as const;
+  const reduced = { ...operation, kind: 'reduce', state: 'completed' } as const;
+  const fill = {
+    coin: 'BTC', time: 2, feeToken: 'USDC', eventKind: 'reduced', collateralBefore: '180', collateralAfter: '135',
+    sizeAfter: '0.00150', withdrawal: { status: 'completed', receivedAmount: '44.77' },
+  } as ApiPerpsFill;
+  expect(buildOperationReceipt(reduced, reviewed, undefined, { fill }))
+    .toMatchObject({ amountBefore: '100', amount: '75', received: '44.77' });
+  const refusedWithdrawal = { ...reduced, state: 'partial', error: 'PerpsWithdrawalRejected: refused' } as const;
+  expect(buildOperationReceipt(refusedWithdrawal, reviewed, undefined, { fill }))
+    .toMatchObject({ amountBefore: '100', amount: '75' });
+  const partial = { ...reduced, error: 'PerpsPartialFill', filledSize: '0.0002' };
+  expect(buildOperationReceipt(partial, reviewed, undefined, {
+    fill: { ...fill, collateralAfter: '162', sizeAfter: '0.0018' },
+  })).toMatchObject({ amountBefore: '180', amount: '162' });
+});
+
 describe('buildOperationReceipt', () => {
   it('shows the estimates of the quote until the execution reports', () => {
     const receipt = buildOperationReceipt(operation, quote);

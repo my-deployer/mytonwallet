@@ -81,8 +81,10 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
         public var deposit: Deposit?
         /// USDC sent to the wallet
         public var withdrawalAmount: String?
-        /// The collateral in USDC a `reduce` asked to take out of the position
+        /// The margin in USDC a `reduce` frees, with its share of the profit or loss, before the fees
         public var withdrawalRequestedAmount: String?
+        /// The collateral in USDC a `reduce` asked to take out of the position. Orders of older versions lack it.
+        public var reducedCollateral: String?
         public var result: Result?
         public var route: Route?
     }

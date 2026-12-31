@@ -76,7 +76,7 @@ import { getChainConfig, getIsSupportedChain } from '../../util/chain';
 import { DAY, MINUTE, SECOND } from '../../util/dateFormat';
 import { fromDecimal, isValidTokenDecimals } from '../../util/decimals';
 import { classifyFetchFailure, computeRetryBackoffMs } from '../../util/fetch';
-import { omitUndefined, unique } from '../../util/iteratees';
+import { omit, omitUndefined, unique } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
 import memoize from '../../util/memoize';
 import { pause } from '../../util/schedulers';
@@ -1871,7 +1871,8 @@ export async function executePerpsModifyPosition(
   const wallet = await resolvePerpsWallet(accountId, request.address);
   if ('error' in wallet) return wallet;
 
-  let buildRequest = request;
+  // The size alone tells what a reduction sells. A backend that ignores it then refuses the build
+  let buildRequest = request.reduceOnly ? omit(request, ['depositAmount']) : request;
   if (!request.reduceOnly && request.leverage !== undefined) {
     const resolved = await resolveLeverageChange(request, request.leverage, reviewedMarginAmount);
     if ('error' in resolved) return resolved;

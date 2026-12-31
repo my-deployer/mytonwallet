@@ -834,11 +834,10 @@ beforeEach(() => {
   });
   jest.mocked(perpsEstimatePosition).mockImplementation((request) => Promise.resolve({
     orderValue: '0', marginRequired: '0',
-    size: request.depositAmount !== undefined
-      ? Big(request.depositAmount).minus(request.reduceOnly || request.fundingSource === 'balance' ? 0 : '0.2')
-        .mul(request.leverage ?? 10)
-        .div(100000).round(5, request.reduceOnly ? Big.roundUp : Big.roundDown).toFixed()
-      : '0.01',
+    size: request.size ?? (request.depositAmount !== undefined
+      ? Big(request.depositAmount).minus(request.fundingSource === 'balance' ? 0 : '0.2')
+        .mul(request.leverage ?? 10).div(100000).round(5, Big.roundDown).toFixed()
+      : '0.01'),
     liquidationPrice: '90501',
   }));
   jest.mocked(perpsGetAssets).mockResolvedValue(assetsResult([asset]) as any);
@@ -2543,6 +2542,48 @@ test.each([0n])('gasless deposits ignore low ETH but still require USDC: %s', as
   expect(executePerpsOpenPosition).not.toHaveBeenCalled();
 });
 
+describe('while the balances of the wallet cannot be read', () => {
+  const editing = { ...draft, editing: true };
+
+  beforeEach(() => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+    jest.mocked(chains.arbitrum.getWalletAssets).mockRejectedValue(new Error('Backend transport: connect timed out'));
+  });
+
+  test.each([
+    ['close', { ...editing, amount: '0', close: true }],
+    ['close', { kind: 'close' as const, assetId: asset.id }],
+    ['reduce', { ...editing, amount: '75' }],
+    ['reduce', { ...editing, fraction: -25 }],
+    ['reduce', { kind: 'reduce' as const, assetId: asset.id, amount: '25' }],
+  ])('a %s of the position is reviewed: %j', async (kind, request) => {
+    await expect(perpsPrepareOrder(account, request)).resolves.toMatchObject({
+      kind, fundingRequirements: { needsUsdc: false, needsEth: false },
+    });
+    expect(chains.arbitrum.getWalletAssets).not.toHaveBeenCalled();
+  });
+
+  test('a position whose loss is above its margin is closed', async () => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...position, unrealizedPnl: '150' }]) as any);
+    await expect(perpsPrepareOrder(account, { ...editing, amount: '0', close: true }))
+      .resolves.toMatchObject({ kind: 'close', previousCollateral: expect.stringMatching(/^-/) });
+  });
+
+  test('a reviewed close is executed', async () => {
+    const quote = await perpsPrepareOrder(account, { ...editing, amount: '0', close: true });
+    await expect(perpsExecuteReviewedOrder(account, 'token', quote.id, `close-offline-${++serial}`))
+      .resolves.toMatchObject({ kind: 'close' });
+    expect(executePerpsClosePosition).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['an increase', { ...editing, amount: '120' }],
+    ['a change of leverage', { ...editing, leverage: 5, leverageOnly: true }],
+  ])('%s still waits for them', async (_, request) => {
+    await expect(perpsPrepareOrder(account, request)).rejects.toThrow('connect timed out');
+  });
+});
+
 test('an opening budget includes the fees when the wallet buys the missing USDC', async () => {
   jest.mocked(chains.arbitrum.getWalletAssets).mockResolvedValueOnce({
     [ARBITRUM_USDC_MAINNET.tokenId]: 100_000000n,
@@ -2720,10 +2761,10 @@ test.each([
 });
 
 test.each([
-  { markPx: '102000', limit: '98940', orderSize: '0.00491', filledSize: '0.00491', error: undefined },
-  { markPx: '99000', limit: '98000', orderSize: '0.00505', filledSize: '0.005', error: 'PerpsPartialFill' },
-])('fill classification uses the submitted order after repricing to $markPx', async ({
-  markPx, limit, orderSize, filledSize, error,
+  { markPx: '102000', limit: '98940', filledSize: '0.005', error: undefined },
+  { markPx: '99000', limit: '98000', filledSize: '0.00495', error: 'PerpsPartialFill' },
+])('a reduction keeps its size after repricing to $markPx, and a smaller fill is partial', async ({
+  markPx, limit, filledSize, error,
 }) => {
   jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
   const quote = await perpsPrepareOrder(account, { ...draft, editing: true });
@@ -2733,7 +2774,7 @@ test.each([
   jest.mocked(executePerpsModifyPosition).mockImplementationOnce((_a, _t, _r, hooks) => {
     hooks?.validateBuild?.({
       marketReferencePrice: markPx,
-      action: { orders: [{ a: 0, b: false, r: true, s: orderSize, p: limit, t: { limit: { tif: 'Ioc' } } }] },
+      action: { orders: [{ a: 0, b: false, r: true, s: '0.005', p: limit, t: { limit: { tif: 'Ioc' } } }] },
     });
     hooks?.onSubmitting?.();
     return Promise.resolve({ address: WALLET, rawResponse: {}, status: 'filled', filledSize, avgPrice: markPx });
@@ -3278,25 +3319,163 @@ test.each<{ intent: ApiPerpsTradeIntent; target: Partial<ApiPerpsDraftRequest> }
   expect(executePerpsClosePosition).not.toHaveBeenCalled();
 });
 
-test.each(['100', '105'])('a profitable %s USDC reduction keeps its explicit intent', async (amount) => {
+test('a reduction of a profitable position keeps its explicit intent and never turns into a close', async () => {
   jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...position,
     marginUsed: '150', unrealizedPnl: '50', szi: '0.015',
   }]) as any);
-  const quote = await perpsPrepareOrder(account, { kind: 'reduce', assetId: asset.id, amount });
-  expect(quote).toMatchObject({ kind: 'reduce', modify: { depositAmount: amount, reduceOnly: true } });
+  const quote = await perpsPrepareOrder(account, { kind: 'reduce', assetId: asset.id, amount: '50' });
+  const expected = { size: '0.0075', depositAmount: '75', reduceOnly: true };
+  expect(quote).toMatchObject({ kind: 'reduce', size: '0.0075', modify: expected });
   expect(quote.close).toBeUndefined();
-  expect(Big(quote.size).gt(0)).toBe(true);
-  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({
-    depositAmount: amount, reduceOnly: true,
-  }));
+  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining(expected));
+  for (const amount of ['100', '105']) {
+    await expect(perpsPrepareOrder(account, { kind: 'reduce', assetId: asset.id, amount }))
+      .rejects.toThrow('PerpsAmountTooSmall');
+  }
+});
+
+describe('a reduction of a Short that doubled its margin', () => {
+  const market = { ...asset, context: { ...asset.context, markPx: '60000' } };
+  const short = {
+    ...position, leverage: { type: 'isolated', value: 2 }, szi: '-0.002', entryPx: '100000', positionValue: '120',
+    marginUsed: '180', unrealizedPnl: '80', liquidationPx: '145000',
+  };
+  const target = { ...draft, side: 'short' as const, leverage: 2, editing: true, amount: '75' };
+  const buildOf = (s: string) => ({
+    marketReferencePrice: '60000',
+    action: { orders: [{ a: 0, b: true, r: true, s, p: '62700', t: { limit: { tif: 'Ioc' as const } } }] },
+  });
+
+  beforeEach(() => {
+    jest.mocked(perpsGetAssets).mockResolvedValue(assetsResult([market]) as any);
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([short]) as any);
+    jest.mocked(readHyperliquidBookPrice).mockReturnValue('60000');
+    jest.mocked(perpsEstimatePosition).mockImplementation((request) => Promise.resolve({
+      size: request.size!, orderValue: '30', marginRequired: '0', liquidationPrice: '145000',
+      estimatedFees: { trading: '0.03', bridge: '0.2', total: '0.23' },
+    }));
+  });
+
+  test('reviews, sends and withdraws the same quarter, also after an interrupted withdrawal', async () => {
+    const quote = await perpsPrepareOrder(account, target);
+    // A quarter of the $180 of margin is $45
+    expect(quote).toMatchObject({
+      orderSize: '0.0005', size: '0.0015', previousCollateral: '100', estimatedCollateral: '75', notional: '90',
+      estimatedReceiveAmount: '44.77',
+    });
+    expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({
+      size: '0.0005', depositAmount: '45', reduceOnly: true,
+    }));
+
+    jest.mocked(executePerpsModifyPosition).mockImplementationOnce((_a, _t, _r, hooks) => {
+      hooks.validateBuild?.(buildOf('0.0005'));
+      hooks.onSubmitting?.();
+      hooks.onTrade?.({ address: WALLET, rawResponse: {}, status: 'filled', oid: 77, filledSize: '0.0005' });
+      hooks.onWithdrawalResult?.({ isSubmitted: false, isRejected: false, error: 'interrupted' });
+      return Promise.resolve({ address: WALLET, rawResponse: {}, status: 'filled', oid: 77, filledSize: '0.0005' });
+    });
+    const id = `quarter-${++serial}`;
+    const reduced = await perpsExecuteReviewedOrder(account, 'token', quote.id, id);
+    expect(executePerpsModifyPosition).toHaveBeenCalledWith(account, 'token', expect.objectContaining({
+      size: '0.0005', depositAmount: '45', reduceOnly: true, price: '60000',
+      buildState: { abstractionMode: 'unifiedAccount', position: {
+        coin: 'BTC', szi: '-0.002', leverage: { type: 'isolated', value: 2 }, marginUsed: '180', positionValue: '120',
+        entryPx: '100000', unrealizedPnl: '80',
+      } },
+    }), expect.any(Object), undefined);
+    // The backend refuses a size sent with a leverage
+    expect(jest.mocked(executePerpsModifyPosition).mock.calls[0][2]).not.toHaveProperty('leverage');
+    expect(reduced).toMatchObject({ state: 'partial', positionSize: '0.0015', withdrawalRequestedAmount: '45' });
+    expect(stored.operations?.[id]).toMatchObject({
+      order: { amount: '44.77', withdrawalRequestedAmount: '45', reducedCollateral: '25', submittedSize: '0.0005' },
+    });
+
+    jest.mocked(perpsBuildWithdrawal).mockResolvedValue({
+      address: WALLET, withdraw: perpsWithdrawalFixture(WALLET, '44.97'),
+    });
+    expect(await perpsPrepareWithdrawal(account, id)).toBe('44.97');
+    expect(perpsBuildWithdrawal).toHaveBeenCalledWith(expect.objectContaining({ amountUsdc: '45' }));
+  });
+
+  test.each([true, false])('an order that sold less withdraws what it freed, with a record: %s', async (hasRecord) => {
+    const quote = await perpsPrepareOrder(account, target);
+    jest.mocked(executePerpsModifyPosition).mockImplementationOnce((_a, _t, _r, hooks) => {
+      const result = { address: WALLET, rawResponse: {}, status: 'filled', oid: 77, filledSize: '0.0003' };
+      hooks.validateBuild?.(buildOf('0.0005'));
+      hooks.onSubmitting?.();
+      hooks.onTrade?.(result);
+      hooks.onWithdrawalResult?.({ isSubmitted: false, isRejected: false, error: 'interrupted' });
+      return Promise.resolve(result);
+    });
+    const id = `sold-less-${++serial}`;
+    expect(await perpsExecuteReviewedOrder(account, 'token', quote.id, id)).toMatchObject({ state: 'partial' });
+    if (!hasRecord) stored.operations = {};
+    // Futures holds more than the order freed
+    jest.mocked(perpsBuildWithdrawal).mockImplementation(({ amountUsdc }) => Promise.resolve({
+      address: WALLET, withdraw: perpsWithdrawalFixture(WALLET, String(amountUsdc)),
+    }));
+    // 0.0003 of the 0.0005 frees 27 of the 45 USDC
+    expect(await perpsPrepareWithdrawal(account, id)).toBe('27');
+  });
+
+  test.each([
+    ['20 USDC of added margin stops the order', { marginUsed: '200' }, false],
+    ['5 USDC of removed margin stops the order', { marginUsed: '175' }, false],
+    ['3 USDC of paid funding lets the order go', { marginUsed: '177', cumFunding: { sinceOpen: '3' } }, true],
+    ['a move of the price lets the order go', { marginUsed: '176', unrealizedPnl: '76' }, true],
+  ])('after Review, %s', async (_, change, isSent) => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...short, cumFunding: { sinceOpen: '0' } }]) as any);
+    const quote = await perpsPrepareOrder(account, target);
+    jest.mocked(perpsGetPositions).mockResolvedValue(
+      state([{ ...short, cumFunding: { sinceOpen: '0' }, ...change }]) as any,
+    );
+    jest.mocked(executePerpsModifyPosition).mockResolvedValueOnce({
+      address: WALLET, rawResponse: {}, status: 'filled', oid: 77, filledSize: '0.0005',
+    });
+    const result = await perpsExecuteReviewedOrder(account, 'token', quote.id, `moved-${++serial}`);
+    expect(executePerpsModifyPosition).toHaveBeenCalledTimes(isSent ? 1 : 0);
+    if (!isSent) expect(result).toMatchObject({ state: 'failed', error: 'PerpsQuoteExpired' });
+  });
+
+  // An older backend drops the size and sizes $45 at 2x and $60,000
+  test.each(['0.0015', '0.00049', '0.00051'])('sends nothing when the build sells %s', async (size) => {
+    const quote = await perpsPrepareOrder(account, target);
+    const onSigned = jest.fn();
+    jest.mocked(executePerpsModifyPosition).mockImplementationOnce((_a, _t, _r, hooks) => {
+      hooks.validateBuild?.(buildOf(size));
+      onSigned();
+      return Promise.resolve({ address: WALLET, rawResponse: {}, status: 'filled' });
+    });
+    expect(await perpsExecuteReviewedOrder(account, 'token', quote.id, `resized-${++serial}`))
+      .toMatchObject({ state: 'failed', error: 'PerpsReviewChanged' });
+    expect(onSigned).not.toHaveBeenCalled();
+  });
+
+  test('an estimate of another size is refused', async () => {
+    jest.mocked(perpsEstimatePosition).mockResolvedValue({ size: '0.0015', orderValue: '90', marginRequired: '0' });
+    await expect(perpsPrepareOrder(account, target)).rejects.toThrow('PerpsReviewChanged');
+  });
 });
 
 test('a reduction still rejects insufficient remaining margin using the backend balance', async () => {
   jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...position,
     marginUsed: '80', unrealizedPnl: '-20',
   }]) as any);
-  await expect(perpsPrepareOrder(account, { kind: 'reduce', assetId: asset.id, amount: '75' }))
+  // 12% of the $80 left is $9.60
+  await expect(perpsPrepareOrder(account, { kind: 'reduce', assetId: asset.id, amount: '88' }))
     .rejects.toThrow('PerpsAmountTooSmall');
+  expect(perpsEstimatePosition).not.toHaveBeenCalled();
+});
+
+test('the form names the limits of a reduction in the invested amount before Review', async () => {
+  // $100 invested is down to $12 of margin
+  jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...position,
+    marginUsed: '12', unrealizedPnl: '-88',
+  }]) as any);
+  await expect(perpsPreviewOrder(account, { ...draft, editing: true, amount: '50' }))
+    .rejects.toMatchObject({ message: 'PerpsAmountTooSmall', minimumAmount: '83.4' });
+  await expect(perpsPreviewOrder(account, { ...draft, editing: true, amount: '99' }))
+    .rejects.toMatchObject({ message: 'PerpsAmountTooSmall', minimumReduction: '1.6' });
   expect(perpsEstimatePosition).not.toHaveBeenCalled();
 });
 
@@ -3386,12 +3565,11 @@ test('a reduce prices the remaining position at the estimate and carries its wit
     price: '100000', firstTransferFeeUsdc: '0', reduceOnly: true,
     position: { coin: 'BTC', szi: '0.01', leverage: position.leverage, marginUsed: '110', positionValue: '1000' },
   }));
-  expect(quote).toMatchObject(expected);
-  expect(quote.estimatedCollateral).toBeUndefined();
+  expect(quote).toMatchObject({ ...expected, estimatedCollateral: '80' });
   expect(quote.estimatedRemainingCollateral).toBeUndefined();
 });
 
-test('a short reduction prices both whole lots when the requested notional just crosses the first ask', async () => {
+test('a short reduction prices both whole lots when its share just crosses the first', async () => {
   const market = { ...asset, szDecimals: 0, context: { ...asset.context, markPx: '101' } };
   const short = { ...position, szi: '-6', marginUsed: '100', positionValue: '600', unrealizedPnl: '0' };
   jest.mocked(perpsGetAssets).mockResolvedValue(assetsResult([market]) as any);
@@ -3403,12 +3581,13 @@ test('a short reduction prices both whole lots when the requested notional just 
   });
   jest.mocked(perpsEstimatePosition).mockResolvedValue({ size: '2', orderValue: '201', marginRequired: '0' });
 
-  const quote = await perpsPrepareOrder(account, { kind: 'reduce', assetId: market.id, amount: '10.001' });
+  const quote = await perpsPrepareOrder(account, { kind: 'reduce', assetId: market.id, amount: '20' });
   expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({
-    size: '2', price: '100.5', depositAmount: '10.001', reduceOnly: true,
+    size: '2', price: '100.5', depositAmount: '33.333333', reduceOnly: true,
   }));
   expect(quote).toMatchObject({
-    orderSize: '2', size: '4', referencePrice: '100.5', modify: { depositAmount: '10.001', reduceOnly: true },
+    orderSize: '2', size: '4', referencePrice: '100.5',
+    modify: { depositAmount: '33.333333', size: '2', reduceOnly: true },
   });
   jest.mocked(executePerpsModifyPosition).mockResolvedValueOnce({ address: WALLET, rawResponse: {}, status: 'filled' });
   await perpsExecuteReviewedOrder(account, 'token', quote.id, `two-lots-${++serial}`);
@@ -6631,6 +6810,24 @@ describe('long operations', () => {
     expect(perpsBuildWithdrawal).toHaveBeenCalledWith({
       chain: 'hyperliquid', address: WALLET, asset: asset.id, ...expected,
     });
+  });
+
+  test('after a restart, a reduce that sold less withdraws what it freed', async () => {
+    const id = `restored-sold-less-${++serial}`;
+    storeRecord({
+      id,
+      state: 'needsAuthorization',
+      steps: [{ id: 'trade', state: 'done' }, { id: 'withdrawal', state: 'pending' }],
+      order: {
+        kind: 'reduce', assetId: asset.id, side: 'short', address: WALLET, amount: '44.77',
+        withdrawalRequestedAmount: '45', submittedSize: '0.0005', result: { orderId: 7, filledSize: '0.0003' },
+      },
+    });
+
+    await operationsResume(id, 'token');
+    await settle(id);
+
+    expect(perpsBuildWithdrawal).toHaveBeenCalledWith(expect.objectContaining({ amountUsdc: '27' }));
   });
 
   test('Classic recovers the reduction limit and partial fill from the journal after a restart', async () => {

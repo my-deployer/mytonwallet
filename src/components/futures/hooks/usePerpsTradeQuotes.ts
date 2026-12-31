@@ -3,7 +3,7 @@ import { getActions } from '../../../global';
 
 import type { PerpsTradeState } from '../../../global/types';
 
-import { hasPerpsAmount, isRetryablePerpsPreviewError } from '../../../global/helpers/perps';
+import { hasPerpsAmount, isPerpsTradeReducing, isRetryablePerpsPreviewError } from '../../../global/helpers/perps';
 import { SECOND } from '../../../util/dateFormat';
 
 import useEffectWithPrevDeps from '../../../hooks/useEffectWithPrevDeps';
@@ -46,8 +46,9 @@ export default function usePerpsTradeQuotes(
 
   const [failureCount, setFailureCount] = useState(0);
   const {
-    amount, fraction, leverage, fundingSource, depositTokenId, error, fundingError, isPreviewLoading, preview,
+    amount, fraction, leverage, fundingSource, depositTokenId, error, isPreviewLoading, preview,
   } = trade;
+  const fundingError = isPerpsTradeReducing(trade) ? undefined : trade.fundingError;
   const isRetryableError = isRetryablePerpsPreviewError(trade);
   const isVisible = isActive && isPageVisible && trade.step === 'form';
   const isOpen = trade.kind === 'open';

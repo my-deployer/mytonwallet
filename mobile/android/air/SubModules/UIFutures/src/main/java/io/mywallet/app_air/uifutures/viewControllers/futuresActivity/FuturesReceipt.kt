@@ -24,6 +24,7 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
 import io.mywallet.app_air.walletcore.moshi.PERPS_WITHDRAWAL_REJECTED_ERROR
 import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
+import kotlin.math.abs
 
 /**
  * What the receipt of a Futures trade or withdrawal shows, as iOS's `PerpsPositionReceiptDisplayData`: amounts in USD
@@ -270,7 +271,7 @@ internal data class FuturesReceipt(
 
         /**
          * A trade of the history, as iOS's `PerpsSDKAdapter.receipt(fill:asset:)`, with how far it went from the price
-         * of [reviewedQuote] where an order of this app made it
+         * of [reviewedQuote] where an order of this app made it, and the invested amounts of that review
          */
         fun fromFill(
             fill: MApiPerpsFill,
@@ -285,8 +286,9 @@ internal data class FuturesReceipt(
             val receivedAmount = fill.withdrawal
                 ?.takeIf { kind == MApiPerpsActivityType.CLOSED && it.status == COMPLETED }
                 ?.receivedAmount?.toDoubleOrNull()
+            val (investedBefore, investedAfter) = readInvested(fill, reviewedQuote)
             val outcome = Outcome(
-                invested = fill.collateralBefore?.toDoubleOrNull(),
+                invested = investedBefore,
                 closingValue = receivedAmount,
                 entryPrice = fill.entryPriceAmount,
                 exitPrice = fill.price,
@@ -294,7 +296,7 @@ internal data class FuturesReceipt(
                 heldMillis = fill.heldMillis()
             )
             val previous = Change(
-                margin = fill.collateralBefore?.toDoubleOrNull(),
+                margin = investedBefore,
                 positionSize = fill.notionalBeforeAmount()
             )
             val event = when (kind) {
@@ -316,7 +318,7 @@ internal data class FuturesReceipt(
 
                 MApiPerpsActivityType.MARGIN -> return fromMargin(fill, asset, localize)
             }
-            val margin = if (endsPosition) pnl else fill.collateralAfter?.toDoubleOrNull()
+            val margin = if (endsPosition) pnl else investedAfter
             val positionSize = if (endsPosition) {
                 fill.notionalBeforeAmount()
             } else {
@@ -351,6 +353,24 @@ internal data class FuturesReceipt(
                 status = if (fill.isFailed) Status.Failed(localize("Failed")) else Status.Completed,
                 feeRows = fill.receiptFees?.let(::feeRows).orEmpty()
             )
+        }
+
+        /**
+         * Invested before and after a trade. A reduction that sold the reviewed size leaves the reviewed amount
+         * invested, while the journal adds profit or loss.
+         */
+        private fun readInvested(
+            fill: MApiPerpsFill,
+            quote: MApiPerpsQuote?
+        ): Pair<Double?, Double?> {
+            val sizeAfter = fill.sizeAfter?.toDoubleOrNull()?.let(::abs)
+            if (quote?.kind == PERPS_QUOTE_REDUCE && quote.estimatedCollateral != null &&
+                sizeAfter != null && sizeAfter == quote.size.toDoubleOrNull()
+            ) {
+                return quote.previousCollateral?.toDoubleOrNull() to
+                    quote.estimatedCollateral?.toDoubleOrNull()
+            }
+            return fill.collateralBefore?.toDoubleOrNull() to fill.collateralAfter?.toDoubleOrNull()
         }
 
         /** Only a completed transfer changes the receipt margin. */
@@ -428,8 +448,9 @@ internal data class FuturesReceipt(
             val receivedAmount = fill?.withdrawal
                 ?.takeIf { it.status == COMPLETED }?.receivedAmount?.toDoubleOrNull()
             val price = fill?.price ?: operation.averagePrice?.toDoubleOrNull()
+            val invested = fill?.let { readInvested(it, quote) }
             val previous = Change(
-                margin = (fill?.collateralBefore ?: quote.previousCollateral)?.toDoubleOrNull(),
+                margin = invested?.first ?: quote.previousCollateral?.toDoubleOrNull(),
                 positionSize =
                     fill?.notionalBeforeAmount() ?: quote.previousNotional?.toDoubleOrNull()
             )
@@ -459,8 +480,7 @@ internal data class FuturesReceipt(
             val margin = if (isClose) {
                 fill?.realizedPnl ?: estimate(quote.profitLoss)
             } else {
-                fill?.collateralAfter?.toDoubleOrNull()
-                    ?: estimate(quote.estimatedCollateral ?: quote.collateral)
+                invested?.second ?: estimate(quote.estimatedCollateral ?: quote.collateral)
             }
             val positionSize = if (isClose) {
                 fill?.notionalBeforeAmount() ?: quote.previousNotional?.toDoubleOrNull()

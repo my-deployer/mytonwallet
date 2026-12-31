@@ -769,6 +769,44 @@ describe('The edit form of a position', () => {
     expect(hasLoadingReview()).toBe(true);
   });
 
+  it('goes on with a smaller position while the balances of the wallet cannot be read', async () => {
+    let failFunding: ((error: Error) => void) | undefined;
+    jest.mocked(callApiWithThrow).mockImplementation(((method: string, _: string, draft: { amount: string }) => {
+      if (method === 'perpsGetFundingRequirements') {
+        return new Promise((resolve, reject) => {
+          failFunding = reject;
+        });
+      }
+      return Promise.resolve(method === 'perpsPreviewOrder' ? {
+        id: '', accountId: ACCOUNT_ID, assetId: ASSET_ID, side: 'long', leverage: 10, slippage: '0.01',
+        kind: Number(draft.amount) < 100 ? 'reduce' : 'increase', inputAmount: draft.amount, collateral: draft.amount,
+        previousCollateral: '100', paymentAmount: '0', receiveAmount: '20', size: '0.002',
+      } : undefined);
+    }) as typeof callApiWithThrow);
+    await openEdit({}, '0');
+    await pressTab('Margin');
+    await pressTab('Position');
+
+    getActions().setPerpsTradeAmount({ amount: '80' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getGlobal().perps.trade).toMatchObject({ preview: { kind: 'reduce' } });
+    expect(hasLoadingReview()).toBe(false);
+    expect(findButton('Continue')!.disabled).toBe(false);
+
+    await press('Current: $100');
+    failFunding!(new Error('Backend transport: connect timed out'));
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getGlobal().perps.trade?.fundingError).toBeDefined();
+
+    getActions().setPerpsTradeAmount({ amount: '80' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(findButton('Continue')!.disabled).toBe(false);
+
+    getActions().setPerpsTradeAmount({ amount: '120' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(findButton('Continue')!.disabled).toBe(true);
+  });
+
   /** Continue draws its loading dots after its text */
   function hasLoadingReview() {
     return Boolean(findButton('Continue')!.querySelector('div > span'));

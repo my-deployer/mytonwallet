@@ -129,6 +129,7 @@ import {
   getPerpsPositionMark,
   getPerpsReceiveEstimate,
   getPerpsWireAssetIndex,
+  isPerpsDraftReleasing,
   isPerpsQuoteBuying,
   limitPerpsLeverageChangeDeposit,
   minimumIncreaseCollateral,
@@ -2290,8 +2291,7 @@ async function estimatePerpsOrder(
     quote.builderFee = estimate.builderFee;
   }
 
-  if (quote.kind === 'reduce' && !size.eq(quote.orderSize!)) throw new Error('PerpsReviewChanged');
-  validatePerpsOrderSize(quote, quote.kind === 'reduce' ? asset : withPerpsMidPx(asset, price), estimate.size);
+  validatePerpsOrderSize(quote, withPerpsMidPx(asset, price), estimate.size);
   if (bookSize && !size.eq(bookSize)) {
     // The book may have moved during the estimate. Only a fill beyond the reviewed limit invalidates it.
     const price = readHyperliquidBookPrice(asset.name, { isBuying, size: estimate.size });
@@ -2582,10 +2582,14 @@ export async function perpsPrepareOrder(
     ? availableOrderBalance(accountId, snapshot.spendableUsdcByDex, asset)
     : undefined;
 
-  const balances = spendableUsdc === undefined ? await readFundingBalances(accountId, address, false) : undefined;
-
   const position = snapshot.positions.find((p) => p.assetId === request.assetId);
   const draft = resolvePerpsTradeIntent(request, position);
+  let balances: FundingBalances | undefined;
+  if (spendableUsdc === undefined) {
+    // A wallet balance that cannot be read must not keep the user in a position
+    balances = isPerpsDraftReleasing({ asset, draft, position })
+      ? { availableUsdc: '0', availableEth: '0' } : await readFundingBalances(accountId, address, false);
+  }
   const depositLimits = snapshot.limits;
   const availableUsdc = balances?.availableUsdc;
   const budget = draft.amountIncludesFees
@@ -2954,6 +2958,9 @@ async function executeReviewedOrder(
       || (position && (position.side !== quote.side
         || (position.raw.leverage.type === 'cross') !== quote.isCross
         || position.raw.leverage.value !== quote.previousLeverage))
+      // Margin moved from another device. Funding changes the invested amount by itself
+      || (quote.kind === 'reduce' && !quote.isCross && Big(position!.collateral).minus(position!.funding ?? 0)
+        .minus(quote.previousCollateral!).plus(quote.previousFunding ?? 0).abs().gt('0.01'))
     ) {
       throw new Error('PerpsQuoteExpired');
     }
@@ -3008,8 +3015,7 @@ async function executeReviewedOrder(
       request.needsBuilderApproval = needsBuilderApproval;
       request.buildState = buildState;
       if (buildSlippage === undefined) continue;
-      // A reduction rounds the released margin up to whole lots at the mid, then prices those lots on the book.
-      // Sizing at their average fill instead could drop a lot.
+      // The slippage left to a reduction is counted from the mid, so its build prices the limit from the mid too
       const reducing = quote.kind === 'reduce';
       const price = reducing ? buildAsset.context.midPx ?? buildAsset.context.markPx : quote.referencePrice;
       if (!price || !readPositiveDecimal(price)) throw new Error('PerpsReviewChanged');
@@ -3517,6 +3523,8 @@ function makePerpsOrderRecord(
       spendBudget: quote.spendBudget,
       deposit,
       withdrawalRequestedAmount: operation.withdrawalRequestedAmount,
+      reducedCollateral: quote.kind === 'reduce' && quote.previousCollateral
+        ? Big(quote.previousCollateral).minus(quote.collateral).toFixed() : undefined,
       route,
     }),
   };
@@ -3664,6 +3672,18 @@ function readPerpsFill(filledSize?: string, submittedSize?: string) {
     filledSize: filled ? filledSize : undefined,
     isPartialFill: filled && submitted && filled.lt(submitted) ? true as const : undefined,
   };
+}
+
+/** The most a resumed withdrawal may send. An order that filled in part freed that part of what it asked for */
+function getPerpsWithdrawalLimit(
+  { withdrawalAmount, withdrawalRequestedAmount, submittedSize, result }: Pick<PerpsOrderRecord['order'],
+    'withdrawalAmount' | 'withdrawalRequestedAmount' | 'submittedSize' | 'result'>,
+) {
+  if (withdrawalAmount !== undefined || withdrawalRequestedAmount === undefined) return withdrawalAmount;
+  const { filledSize, isPartialFill } = readPerpsFill(result?.filledSize, submittedSize);
+  return isPartialFill
+    ? Big(withdrawalRequestedAmount).mul(filledSize!).div(submittedSize!).round(6, Big.roundDown).toFixed()
+    : withdrawalRequestedAmount;
 }
 
 function completePerpsOrderRecord(record: PerpsOrderRecord) {
@@ -3821,7 +3841,7 @@ async function withdrawPerpsOrderProceeds(record: PerpsOrderRecord): Promise<Per
   if (!getIsFuturesAvailable()) {
     return stopOperation(record, 'needsAttention', 'withdrawal_failed', 'PerpsUnsupportedAccount', 'withdrawal');
   }
-  const amountUsdc = order.withdrawalAmount ?? order.withdrawalRequestedAmount;
+  const amountUsdc = getPerpsWithdrawalLimit(order);
   if (order.kind === 'reduce' && !(amountUsdc && Big(amountUsdc).gt(PERPS_CCTP_FORWARD_FEE_USDC))) {
     return completePerpsOrderRecord({ ...record, order: { ...order, withdrawalAmount: undefined } });
   }
@@ -4391,8 +4411,9 @@ export async function perpsPrepareWithdrawal(accountId: string, operationId: str
   const { address } = await getPerpsWallet(accountId, true);
   const record = await readWithdrawalAuthorization(operation, address);
   // Recovery withdraws at most what the order prepared or a reduce released. Only a close without either sweeps.
-  const amountUsdc = record?.order.withdrawalAmount ?? record?.order.withdrawalRequestedAmount
-    ?? operation.withdrawalAmount ?? operation.withdrawalRequestedAmount;
+  const amountUsdc = (record && getPerpsWithdrawalLimit(record.order)) ?? getPerpsWithdrawalLimit({
+    ...operation, submittedSize: operation.submittedOrderSize, result: { filledSize: operation.filledSize },
+  });
 
   const request: ApiPerpsBuildWithdrawalRequest = {
     chain: 'hyperliquid', address, asset: operation.assetId, amountUsdc,
@@ -4478,7 +4499,7 @@ export async function perpsRetryWithdrawal(
     if (!pending && review.hasRecord) throw new Error('PerpsExecutionUnknown');
     if (pending) {
       if (isOperationRunning(operationId)) throw new Error('PerpsOperationPending');
-      const limit = pending.order.withdrawalAmount ?? pending.order.withdrawalRequestedAmount;
+      const limit = getPerpsWithdrawalLimit(pending.order);
       if (limit !== undefined && Big(withdraw.amountUsdc).gt(limit)) throw new Error('PerpsReviewChanged');
       if (pending.order.result?.isPartialFill) operation.error = 'PerpsPartialFill';
       trackPerpsOrderRun(pending, settled.promise);

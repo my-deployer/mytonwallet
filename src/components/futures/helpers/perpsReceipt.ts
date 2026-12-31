@@ -24,6 +24,7 @@ import { getIsSupportedChain } from '../../../util/chain';
 import { getCexTrackingUrl, getPerpsDepositCexLabel } from '../../../util/swap/cex';
 import { isPerpsMarginChange } from '../../../api/common/perps';
 import { getPerpsAssetName, getPerpsPnlCaptionKey } from './formatPerps';
+import { isPositionSizeEqual } from './perpsActivity';
 
 export type PerpsReceiptEvent =
   | 'opened'
@@ -206,9 +207,13 @@ export function buildOperationReceipt(
     ? (event === 'marginRemoval' ? Big(marginEquity).minus(quote.paymentAmount)
       : Big(marginEquity).plus(quote.marginTopUp?.amount ?? quote.paymentAmount)).toFixed()
     : marginEquity;
+  // A reduction that sold the reviewed size leaves the reviewed amount invested. The journal adds profit or loss.
+  const reducedCollateral = event === 'reduced' && fill && isPositionSizeEqual(quote.size, fill.sizeAfter)
+    ? quote.estimatedCollateral : undefined;
   const collateral = isClose
     ? undefined
-    : getValue(fill?.collateralAfter ?? position?.collateral, quote.estimatedCollateral ?? quote.collateral);
+    : reducedCollateral
+      ?? getValue(fill?.collateralAfter ?? position?.collateral, quote.estimatedCollateral ?? quote.collateral);
 
   return {
     event,
@@ -223,7 +228,7 @@ export function buildOperationReceipt(
     openedAt: fill?.positionOpenedAt,
     amount: equityAfter ?? (isClose ? profitLoss : collateral),
     amountBefore: event === 'increased' || event === 'reduced'
-      ? (fill?.collateralBefore ?? quote.previousCollateral)
+      ? ((reducedCollateral === undefined ? fill?.collateralBefore : undefined) ?? quote.previousCollateral)
       : marginEquity,
     isAmountSigned: isClose,
     invested: isClose ? (fill?.collateralBefore ?? quote.previousCollateral) : undefined,

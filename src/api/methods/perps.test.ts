@@ -376,20 +376,47 @@ test.each([
   expect(callBackendPost).toHaveBeenCalledTimes(1);
 });
 
-test('a reduce sizes its order from the released margin and withdraws what the order frees', async () => {
+test('a reduce sends the size it sells with the reviewed position and withdraws what the order frees', async () => {
+  const reduce = {
+    chain: 'hyperliquid' as const, address: request.address, asset: request.asset,
+    depositAmount: '5', size: '0.0005', reduceOnly: true,
+    buildState: { abstractionMode: 'unifiedAccount', position: {
+      coin: 'BTC', szi: '0.002', leverage: { type: 'isolated' as const, value: 10 }, marginUsed: '20',
+      positionValue: '200', entryPx: '100000', unrealizedPnl: '0',
+    } },
+  };
   const reduceBuild = { ...build, deposit: undefined, updateLeverage: undefined };
   jest.mocked(callBackendPost).mockImplementation((url) => url.endsWith('/build')
     ? Promise.resolve(reduceBuild) : Promise.resolve({ phase: 'withdraw_unavailable', close: trade }));
-  await executePerpsModifyPosition('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, asset: request.asset, depositAmount: '5', reduceOnly: true,
-  }, {});
-  expect(callBackendPost).toHaveBeenNthCalledWith(1, '/perps/position/modify/build', expect.objectContaining({
-    depositAmount: '5', reduceOnly: true,
-  }), expect.anything());
+  await executePerpsModifyPosition('1-mainnet', 'token', reduce, {});
+  const { depositAmount, ...built } = reduce;
+  expect(callBackendPost).toHaveBeenNthCalledWith(
+    1, '/perps/position/modify/build', expect.objectContaining(built), expect.anything(),
+  );
+  const body = jest.mocked(callBackendPost).mock.calls[0][1];
+  for (const field of ['leverage', 'depositAmount']) expect(body).not.toHaveProperty(field);
   expect(callBackendPost).toHaveBeenNthCalledWith(2, '/perps/position/close/execute', expect.objectContaining({
     ...JOURNAL, skipPositionFlatWait: true, destination: request.address,
   }), expect.anything());
   expect(jest.mocked(callBackendPost).mock.calls[1][1]).not.toHaveProperty('depositAmount');
+});
+
+test('a reduce that a backend without its size refuses signs and sends nothing', async () => {
+  jest.mocked(callBackendPost).mockRejectedValue(new ApiServerError('depositAmount or leverage is required', 400));
+  await expect(executePerpsModifyPosition('1-mainnet', 'token', {
+    ...request, depositAmount: '5', size: '0.0005', reduceOnly: true,
+  }, {})).rejects.toThrow('depositAmount or leverage is required');
+  expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+  expect(callBackendPost).toHaveBeenCalledTimes(1);
+});
+
+test('a reduce whose build is refused signs and sends nothing', async () => {
+  jest.mocked(callBackendPost).mockResolvedValue({ ...build, deposit: undefined, updateLeverage: undefined });
+  await expect(executePerpsModifyPosition('1-mainnet', 'token', {
+    ...request, depositAmount: '5', size: '0.0005', reduceOnly: true,
+  }, { validateBuild: () => { throw new Error('PerpsReviewChanged'); } })).rejects.toThrow('PerpsReviewChanged');
+  expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+  expect(callBackendPost).toHaveBeenCalledTimes(1);
 });
 
 test('reviewed full close uses close/build and still waits for a flat position', async () => {
@@ -1630,7 +1657,9 @@ test('execute requests keep their wire shape', async () => {
       '/perps/position/modify/build': { address: request.address, ...JOURNAL, updateLeverage: sides.updateLeverage },
     }, () => executePerpsModifyPosition('1-mainnet', 'token', { ...resize, depositAmount: '0', leverage: 20 }, {})),
     reduce: await bodies({ '/perps/position/modify/build': { ...orderBuild, ...sides } },
-      () => executePerpsModifyPosition('1-mainnet', 'token', { ...resize, depositAmount: '5', reduceOnly: true }, {}),
+      () => executePerpsModifyPosition('1-mainnet', 'token', {
+        ...resize, depositAmount: '5', size: '0.0005', reduceOnly: true,
+      }, {}),
     ),
     close: await bodies({ '/perps/position/close/build': orderBuild },
       () => executePerpsClosePosition('1-mainnet', 'token', { ...resize, slippage: 0.1 }, {})),

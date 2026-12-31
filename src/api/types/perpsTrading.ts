@@ -278,7 +278,10 @@ export type ApiPerpsQuoteRoute = {
   };
 };
 
-/** Gross deposit or released-margin inputs, resolved against the latest account position by the SDK. */
+/**
+ * Inputs resolved against the latest account position by the SDK: the gross deposit of an open or increase, and what a
+ * reduce takes off the invested collateral.
+ */
 export type ApiPerpsTradeIntent =
   | { kind: 'open'; assetId: string; side: ApiPerpsPositionSide; depositAmount: string; leverage: number }
   | { kind: 'increase' | 'reduce'; assetId: string; amount: string }
@@ -331,7 +334,10 @@ export type ApiPerpsQuote = {
   inputAmount: string;
   collateral: string;
   previousCollateral?: string;
-  /** Resulting margin. A budgeted open uses the quoted size and price before the ticket rounds to cents. */
+  /**
+   * Resulting margin. A budgeted open uses the quoted size and price before the ticket rounds to cents. A reduction
+   * keeps the share of the invested collateral that its whole lots leave.
+   */
   estimatedCollateral?: string;
   /**
    * Deposited USDC left free on Hyperliquid after the order's margin and estimated trading fees. Set only when the

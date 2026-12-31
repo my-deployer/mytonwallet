@@ -844,6 +844,33 @@ struct PerpsSDKAdapterTests {
         #expect(data.feeRows.map(\.value) == historical.feeRows.map(\.value))
     }
 
+    @Test func reductionReceiptKeepsTheInvestedAmountsOfItsReview() throws {
+        var quote = try quote()
+        quote.kind = "reduce"
+        quote.previousCollateral = "100"
+        quote.collateral = "75"
+        quote.estimatedCollateral = "75"
+        quote.size = "0.0015"
+        var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "reduce", createdAt: 1)
+        operation.reviewedQuote = quote
+        operation.state = "completed"
+        var fill = try fill()
+        fill.eventKind = .reduced
+        fill.collateralBefore = "180"
+        fill.collateralAfter = "135"
+        fill.sizeAfter = "0.00150"
+        let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill))
+        #expect(data.margin == .fromDouble(75, .USD))
+        #expect(data.event.previous?.margin == .fromDouble(100, .USD))
+
+        operation.error = "PerpsPartialFill"
+        fill.collateralAfter = "162"
+        fill.sizeAfter = "0.0018"
+        let partial = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill))
+        #expect(partial.margin == .fromDouble(162, .USD))
+        #expect(partial.event.previous?.margin == .fromDouble(180, .USD))
+    }
+
     @Test func sdkNormalizedFillDecodesNotionalAndSizeFields() throws {
         var fill = try JSONDecoder().decode(ApiPerpsFill.self, from: Data("""
         {"activityId":"BTC/1","coin":"BTC","time":1,"feeToken":"USDC","eventKind":"increased","positionSide":"long",

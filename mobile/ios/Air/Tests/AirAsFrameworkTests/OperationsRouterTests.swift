@@ -61,8 +61,11 @@ final class OperationsRouterTests: XCTestCase {
 
     /// A position in profit pays out more than the collateral taken out of it
     func testRetriedReductionTakesOutTheCollateralItAskedFor() throws {
-        let reduce = try decodeOrder(["kind": "reduce", "assetId": "hyperliquid:hl:ETH", "amount": "73.8", "withdrawalRequestedAmount": "50"])
+        let reduce = try decodeOrder(["kind": "reduce", "assetId": "hyperliquid:hl:ETH", "amount": "73.8", "withdrawalRequestedAmount": "74.3",
+                                      "reducedCollateral": "50"])
         XCTAssertEqual(PerpsOrderPrefill(changing: "120.5", by: reduce).amount, "70.5")
+        let older = try decodeOrder(["kind": "reduce", "assetId": "hyperliquid:hl:ETH", "amount": "73.8", "withdrawalRequestedAmount": "50"])
+        XCTAssertEqual(PerpsOrderPrefill(changing: "120.5", by: older).amount, "70.5")
         let increase = try decodeOrder(["kind": "increase", "assetId": "hyperliquid:hl:ETH", "amount": "20"])
         XCTAssertEqual(PerpsOrderPrefill(changing: "120.5", by: increase).amount, "140.5")
     }

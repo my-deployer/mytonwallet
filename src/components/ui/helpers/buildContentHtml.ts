@@ -2,6 +2,8 @@ import { FRACTION_DIGITS, WHOLE_PART_DELIMITER } from '../../../config';
 
 import styles from '../Input.module.scss';
 
+export const SUFFIX_DELIMITER = '\u2009'; // Thin space
+
 export function buildContentHtml(
   text: string,
   prefix = '',
@@ -24,7 +26,7 @@ export function buildContentHtml(
     ? wholePart.replace(/\d(?=(\d{3})+($|\.))/g, `$&${WHOLE_PART_DELIMITER}`)
     : wholePart;
   const fractionStr = hasDot ? `.${(fractionPart || '').substring(0, decimals)}` : '';
-  const suffixStr = suffix ? `&thinsp;${suffix}` : '';
+  const suffixStr = suffix ? `${SUFFIX_DELIMITER}${suffix}` : '';
   const extraSpan = fractionStr || suffixStr ? (
     `<span class="${styles.fractional}">${fractionStr}${suffixStr}</span>`
   ) : '';

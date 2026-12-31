@@ -348,6 +348,12 @@ export function isPerpsAmountEqual(amount?: string, other?: string) {
   return isPerpsNumber(amount) && isPerpsNumber(other) && Big(amount).eq(other);
 }
 
+/** Whether the edit takes money out of the position. It needs nothing from the wallet. */
+export function isPerpsTradeReducing({ kind, amount, currentAmount }: PerpsTradeState) {
+  return (kind === 'edit' || kind === 'margin')
+    && isPerpsNumber(amount) && isPerpsNumber(currentAmount) && Big(amount).lt(currentAmount);
+}
+
 export function isPerpsNumber(value?: string): value is string {
   if (value === undefined || value === '') return false;
 

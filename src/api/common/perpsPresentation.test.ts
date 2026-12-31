@@ -276,6 +276,223 @@ test('reductions round up to release the requested USDC amount', () => {
   expect(resolvePerpsDraft({ ...editing, draft: { ...editing.draft, close: true } }).kind).toBe('close');
 });
 
+describe('the share of the position a reduction sells', () => {
+  const reductionOf = (values: Partial<ApiPerpsPosition>, amount: string, markPx = '100000', leverage = 2) => {
+    const market = { ...asset, context: { ...asset.context, markPx } };
+    const position = normalizePerpsPosition(params.accountId, market, {
+      ...raw, leverage: { type: 'isolated', value: leverage }, unrealizedPnl: '0', ...values,
+    });
+    const quote = resolvePerpsDraft({
+      ...params, asset: market, position, now: Date.now(), draft: { ...params.draft, leverage, editing: true, amount },
+    });
+    return { quote, position, market };
+  };
+  const readRefusal = (run: () => unknown) => {
+    try {
+      run();
+    } catch (err: any) {
+      return { message: err.message, ...err };
+    }
+    return undefined;
+  };
+  const sides = [['long', ''], ['short', '-']] as const;
+  // $100 invested each: $80 of profit, $50 of loss, and $50 at opening with $50 added later
+  const positions = [
+    ['profit', { szi: '0.002', marginUsed: '180', unrealizedPnl: '80' }, ['0.0005', '0.001', '0.0015'],
+      ['45', '90', '135']],
+    ['loss', { szi: '0.002', marginUsed: '50', unrealizedPnl: '-50' }, ['0.0005', '0.001', '0.0015'],
+      ['12.5', '25', '37.5']],
+    ['added margin', { szi: '0.001', marginUsed: '100' }, ['0.00025', '0.0005', '0.00075'], ['25', '50', '75']],
+  ] as const;
+
+  test.each(sides.flatMap(([side, sign]) => positions.map(([state, values, sizes, released]) => (
+    [side, state, { ...values, szi: `${sign}${values.szi}` }, sizes, released] as const
+  ))))('a %s with %s sells 25%%, 50%% and 75%% for 75, 50 and 25 of 100', (side, _, values, sizes, released) => {
+    ['75', '50', '25'].forEach((amount, index) => {
+      expect(reductionOf(values, amount).quote).toMatchObject({
+        kind: 'reduce', side, collateral: amount, estimatedCollateral: amount, orderSize: sizes[index],
+        size: Big(values.szi).abs().minus(sizes[index]).toFixed(),
+        modify: { reduceOnly: true, size: sizes[index], depositAmount: released[index] },
+      });
+    });
+  });
+
+  test('a Short that doubled its margin takes every amount down to its minimum', () => {
+    const short = { szi: '-0.002', marginUsed: '180', unrealizedPnl: '80', entryPx: '100000', positionValue: '120' };
+    const sell = (amount: string) => reductionOf(short, amount, '60000').quote;
+    expect(sell('75')).toMatchObject({ orderSize: '0.0005', notional: '90', modify: { depositAmount: '45' } });
+    expect(sell('50')).toMatchObject({ orderSize: '0.001', notional: '60', modify: { depositAmount: '90' } });
+    expect(sell('40')).toMatchObject({ orderSize: '0.0012', notional: '48', modify: { depositAmount: '108' } });
+    // 12 of its 200 lots keep $10.80 of margin, and 11 would keep $9.90
+    expect(() => sell('5')).toThrow(expect.objectContaining({ message: 'PerpsAmountTooSmall', minimumAmount: '6' }));
+    expect(sell('6').orderSize).toBe('0.00188');
+    expect(() => sell('5.99')).toThrow('PerpsAmountTooSmall');
+  });
+
+  test('added margin does not enlarge the order, which keeps its $10 minimum', () => {
+    // $1,000 invested in $400 of size, then $100 in $40
+    const sell = (amount: string) => reductionOf({ szi: '0.004', marginUsed: '1000' }, amount).quote.orderSize;
+    expect(['900', '800', '750', '500'].map(sell)).toEqual(['0.0004', '0.0008', '0.001', '0.002']);
+    const small = { szi: '0.0004', marginUsed: '100' };
+    for (const amount of ['90', '80', '75']) {
+      expect(() => reductionOf(small, amount)).toThrow('PerpsOrderTooSmall');
+    }
+    expect(reductionOf(small, '50').quote.orderSize).toBe('0.0002');
+  });
+
+  test('a position that lost half of its margin sells half of itself', () => {
+    const { quote } = reductionOf(
+      { szi: '0.01', marginUsed: '50', unrealizedPnl: '-50', entryPx: '100000', positionValue: '950' },
+      '50', '95000', 10,
+    );
+    expect(quote).toMatchObject({ orderSize: '0.005', size: '0.005', modify: { depositAmount: '25' } });
+  });
+
+  test.each([
+    ['75', '0.0025'], ['66.67', '0.00334'], ['90.01', '0.001'], ['50.05', '0.005'], ['98.9', '0.00011'],
+  ])('a position at its entry price without added margin sells %s as its leverage does', (amount, size) => {
+    expect(reductionOf({ marginUsed: '100' }, amount, '100000', 10).quote.orderSize).toBe(size);
+  });
+
+  test('the size differs from the share by less than a lot, and the named minimum passes in whole cents', () => {
+    let reductions = 0;
+    let minimums = 0;
+    for (const szi of ['0.00321', '-0.0147', '0.25']) {
+      for (const marginUsed of ['37.123456', '180.5', '2411.000001']) {
+        for (const unrealizedPnl of ['0', '21.377', '-33.3', '-950.123456', '35.9']) {
+          const invested = Big(marginUsed).minus(unrealizedPnl);
+          for (const percent of [1, 7, 24.99, 33.33, 50, 68, 75, 91, 99, 99.9]) {
+            const amount = invested.mul(100 - percent).div(100).round(2).toFixed();
+            const sell = (value: string) => reductionOf({ szi, marginUsed, unrealizedPnl }, value, '61234.5');
+            try {
+              const { orderSize } = sell(amount).quote;
+              const excess = Big(orderSize!).div(Big(szi).abs()).minus(invested.minus(amount).div(invested))
+                .mul(Big(szi).abs());
+              expect(excess.gt('-1e-12') && excess.lt('0.00001')).toBe(true);
+              reductions++;
+            } catch (err: any) {
+              if (err.message === 'PerpsOrderTooSmall' || err.minimumReduction) continue;
+              expect(err.message).toBe('PerpsAmountTooSmall');
+              const minimum = Big(err.minimumAmount).round(2, Big.roundUp);
+              expect(minimum.gt(amount) && minimum.lt(invested)).toBe(true);
+              expect(sell(minimum.toFixed()).quote.kind).toBe('reduce');
+              minimums++;
+            }
+          }
+        }
+      }
+    }
+    expect(reductions).toBeGreaterThan(200);
+    expect(minimums).toBeGreaterThan(20);
+  });
+
+  test('a reduction that would sell the whole position names what to keep, or says that nothing can go', () => {
+    const market = { ...asset, szDecimals: 0, context: { ...asset.context, markPx: '100' } };
+    const sell = (szi: string, marginUsed: string, amount: string) => resolvePerpsDraft({
+      ...params, asset: market, draft: { ...params.draft, leverage: 5, editing: true, amount },
+      position: normalizePerpsPosition('a', market, {
+        ...raw, szi, marginUsed, unrealizedPnl: '0', leverage: { type: 'isolated', value: 5 },
+      }),
+    });
+    expect(() => sell('3', '60', '10'))
+      .toThrow(expect.objectContaining({ message: 'PerpsAmountTooSmall', minimumAmount: '20' }));
+    expect(sell('3', '60', '20')).toMatchObject({ orderSize: '2', size: '1', estimatedCollateral: '20' });
+    expect(readRefusal(() => sell('1', '20', '15'))).toEqual({ message: 'PerpsAmountTooSmall' });
+  });
+
+  test('a large loss names the least margin in the invested amount', () => {
+    // $100 invested is down to $12 of margin, so half would leave $6. $10 is 83.4% of it in whole lots
+    const values = { szi: '0.01', marginUsed: '12', unrealizedPnl: '-88' };
+    expect(readRefusal(() => reductionOf(values, '50', '100000', 10)))
+      .toEqual({ message: 'PerpsAmountTooSmall', minimumAmount: '83.4', isMinimumExclusive: false });
+    expect(reductionOf(values, '83.4', '100000', 10).quote).toMatchObject({
+      orderSize: '0.00166', estimatedCollateral: '83.4', modify: { depositAmount: '1.992' },
+    });
+    expect(() => reductionOf(values, '83.39', '100000', 10)).toThrow('PerpsAmountTooSmall');
+  });
+
+  test.each([
+    ['less than the least margin', '9.5', '-90.5', ['99.9', '95', '50', '1']],
+    ['no more than the bridge fee above it', '10.15', '-89.85', ['99.9', '50']],
+  ])('a position with %s names no amount to try', (_, marginUsed, unrealizedPnl, amounts) => {
+    for (const amount of amounts) {
+      expect(readRefusal(() => reductionOf({ szi: '0.01', marginUsed, unrealizedPnl }, amount, '100000', 10)))
+        .toEqual({ message: 'PerpsAmountTooSmall' });
+    }
+  });
+
+  test('the bridge fee is compared with the margin set free and named in the invested amount', () => {
+    // $100 invested is down to $20 of margin, so $1 less frees $0.20
+    const values = { szi: '0.01', marginUsed: '20', unrealizedPnl: '-80' };
+    expect(readRefusal(() => reductionOf(values, '99', '100000', 10)))
+      .toEqual({ message: 'PerpsAmountTooSmall', minimumReduction: '1' });
+    expect(reductionOf(values, '98.99', '100000', 10).quote.modify?.depositAmount).toBe('0.22');
+  });
+
+  test('the least reduction is counted in whole lots, between the bridge fee and the least margin', () => {
+    // 11 of the 550 lots free $0.204 and leave $10.006. 12 lots leave less than $10
+    const sell = (amount: string) => reductionOf(
+      { szi: '0.0055', marginUsed: '10.21', unrealizedPnl: '-9.79' }, amount, '100000', 28,
+    ).quote.orderSize;
+    expect(readRefusal(() => sell('19.9'))).toEqual({ message: 'PerpsAmountTooSmall', minimumReduction: '0.36' });
+    expect(() => sell('19.64')).toThrow('PerpsAmountTooSmall');
+    expect(['19.63', '19.6'].map(sell)).toEqual(['0.00011', '0.00011']);
+    expect(() => sell('19.59')).toThrow('PerpsAmountTooSmall');
+  });
+
+  test('an amount one cent past the named least reduction always passes, and the named one does not', () => {
+    const counts = { named: 0, order: 0, unnamed: 0 };
+    for (const szDecimals of [0, 2, 5]) {
+      for (const price of ['95', '61234.5']) {
+        for (const notional of [150, 1100, 5400]) {
+          const market = { ...asset, szDecimals, context: { ...asset.context, markPx: price } };
+          const size = Big(notional).div(price).round(szDecimals, Big.roundUp).toFixed();
+          for (const marginUsed of ['10.21', '12', '20.5', '61.234567']) {
+            for (const unrealizedPnl of ['-250.5', '-41.123456', '-9.79', '0', '5.5']) {
+              const position = normalizePerpsPosition('a', market, {
+                ...raw, szi: size, marginUsed, unrealizedPnl, leverage: { type: 'isolated', value: 40 },
+              });
+              const invested = Big(position.collateral);
+              const sell = (target: Big) => resolvePerpsDraft({
+                ...params, asset: market, position,
+                draft: { ...params.draft, leverage: 40, editing: true, amount: target.toFixed() },
+              });
+              const refusal = readRefusal(() => sell(invested.minus('0.01').round(2, Big.roundDown)));
+              if (!refusal?.minimumReduction) {
+                counts[refusal?.message === 'PerpsOrderTooSmall' ? 'order' : 'unnamed']++;
+                continue;
+              }
+              // The input takes whole cents, so these are the first amount past the named reduction and the one before
+              const accepted = invested.minus(refusal.minimumReduction).minus('0.000001').round(2, Big.roundDown);
+              expect(sell(accepted).kind).toBe('reduce');
+              expect(() => sell(accepted.plus('0.01'))).toThrow('PerpsAmountTooSmall');
+              counts.named++;
+            }
+          }
+        }
+      }
+    }
+    expect(counts.named).toBeGreaterThan(20);
+    expect(counts.order).toBeGreaterThan(20);
+  });
+
+  test('a reduction below both the bridge fee and the $10 order names the order, which is larger', () => {
+    // $0.10 of $100 at 10x frees $0.10 and sells $1. A reduction of $0.21 would still sell only $2.10
+    expect(readRefusal(() => reductionOf({ marginUsed: '100' }, '99.9', '100000', 10)))
+      .toEqual({ message: 'PerpsOrderTooSmall' });
+  });
+
+  test.each(['0.00049', '0.00051', '0.0015', '0.002'])('a build that sells %s in place of 0.0005 is refused', (s) => {
+    const { quote, market } = reductionOf({ szi: '0.002', marginUsed: '180', unrealizedPnl: '80' }, '75');
+    const build = (size: string) => ({ marketReferencePrice: '100000', action: {
+      orders: [{ a: 0, b: false, r: true, s: size, p: '95500', t: { limit: { tif: 'Ioc' } } }],
+    } });
+    expect(() => validatePerpsReviewedBuild(quote, market, build('0.0005'))).not.toThrow();
+    expect(() => validatePerpsReviewedBuild(quote, market, build(s))).toThrow('PerpsReviewChanged');
+    expect(() => validatePerpsOrderSize(quote, market, s)).toThrow('PerpsReviewChanged');
+  });
+});
+
 test('minimum order validation checks rounded leveraged size but leaves full dust closes available', () => {
   expect(() => resolvePerpsDraft({ ...params, draft: { ...params.draft, amount: '5', leverage: 1 } }))
     .toThrow('PerpsAmountTooSmall');
@@ -299,7 +516,7 @@ test.each([
   expect(getPerpsReviewedLimitPrice(Big(price), decimals, buy)).toBe(expected);
 });
 
-test('market requests preserve amount intent and use shared backend sizing', () => {
+test('market requests preserve amount intent, and only a reduction sends its size', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   for (const quote of [
     resolvePerpsDraft(params),
@@ -308,7 +525,8 @@ test('market requests preserve amount intent and use shared backend sizing', () 
   ]) {
     const request = quote.open ?? quote.modify!;
     expect(request).toMatchObject({ asset: asset.id, slippage: 0.045 });
-    for (const field of ['price', 'size', 'tif']) expect(request).not.toHaveProperty(field);
+    for (const field of ['price', 'tif']) expect(request).not.toHaveProperty(field);
+    expect(quote.modify?.size).toBe(quote.kind === 'reduce' ? '0.0025' : undefined);
   }
   const close = resolvePerpsDraft({ ...params, position, draft: { ...params.draft, editing: true, close: true } });
   expect(close.close).toMatchObject({ asset: asset.id, slippage: 0.045 });
@@ -370,7 +588,7 @@ test('partial reduction releases a gross USDC amount with no incoming payment', 
     draft: { ...params.draft, amount: '75', editing: true },
   });
   expect(q.kind).toBe('reduce');
-  expect(q.modify).toMatchObject({ depositAmount: '25', reduceOnly: true });
+  expect(q.modify).toMatchObject({ depositAmount: '27.5', size: '0.0025', reduceOnly: true });
   expect(q.paymentAmount).toBe('0');
   expect(q.bridgeFee).toBe('0.2');
   expect(q.size).toBe('0.0075');
@@ -530,8 +748,9 @@ test('fractions reserve bridge fee and enforce available collateral', () => {
 });
 
 test.each([
-  { marginUsed: '15.49', unrealizedPnl: '-0.2', minimumAmount: '10.2' },
-  { marginUsed: '15.491', unrealizedPnl: '-0.199', minimumAmount: '10.199' },
+  // 64.6% of the size keeps $10.007 of the margin, and 64.5% less than $10
+  { marginUsed: '15.49', unrealizedPnl: '-0.2', minimumAmount: '10.13574' },
+  { marginUsed: '12', unrealizedPnl: '-3.69', minimumAmount: '13.08546' },
 ])('minimum amount explains the required collateral for a losing position: %j', (values) => {
   const position = normalizePerpsPosition('a', asset, { ...raw, ...values });
   const resolve = (amount: string) => resolvePerpsDraft({
@@ -543,7 +762,7 @@ test.each([
   expect(resolve(values.minimumAmount).kind).toBe('reduce');
 });
 
-test('minimum amount covers both bridge and margin limits and distinguishes a minimum reduction', () => {
+test('minimum amount covers both bridge and margin limits, and a small reduction names the $10 order', () => {
   expect(() => resolvePerpsDraft({
     ...params, draft: { ...params.draft, amount: '1' },
     depositLimits: { ...depositLimits, minPositionMarginUsdc: '15' },
@@ -559,7 +778,7 @@ test('minimum amount covers both bridge and margin limits and distinguishes a mi
   })).toThrow(expect.objectContaining({ minimumAmount: '102', isMinimumExclusive: true }));
   expect(() => resolvePerpsDraft({
     ...params, position, draft: { ...params.draft, editing: true, amount: '99.9' },
-  })).toThrow(expect.objectContaining({ minimumReduction: '0.2' }));
+  })).toThrow('PerpsOrderTooSmall');
 });
 
 test('a reduction whose order is worth less than the market minimum is refused', () => {
@@ -567,12 +786,12 @@ test('a reduction whose order is worth less than the market minimum is refused',
   const resolve = (amount: string) => resolvePerpsDraft({
     ...params, position, draft: { ...params.draft, editing: true, amount },
   });
-  // At 10x, releasing 1 USDC sells 0.0001 BTC: $10 at the $100,000 mark, but $9.55 at the $95,500 limit its build
-  // takes at the default 5% slippage. Releasing 1.1 USDC sells 0.00011 BTC, $10.505 at that limit.
+  // Taking 1% off sells 0.0001 BTC: $10 at the $100,000 mark, but $9.55 at the $95,500 limit its build takes at the
+  // default 5% slippage. Taking 1.1% off sells 0.00011 BTC, $10.505 at that limit.
   expect(() => resolve('99.5')).toThrow('PerpsOrderTooSmall');
   expect(() => resolve('99')).toThrow('PerpsOrderTooSmall');
   expect(resolve('98.9').kind).toBe('reduce');
-  // The build sizes the order at the mid: 0.00011 BTC there, though 0.0001 BTC at a mark lagging at $110,000
+  // The limit follows the mid, whatever the mark lags at
   const lagging = { ...asset, context: { ...asset.context, markPx: '110000', midPx: '100000' } };
   expect(resolvePerpsDraft({
     ...params, asset: lagging, position: normalizePerpsPosition('a', lagging, raw),
@@ -629,17 +848,17 @@ test('rejects unsupported leverage, dust and stale position intentions', () => {
   expect(resolvePerpsDraft({
     ...params,
     position,
-    draft: { ...params.draft, amount: '9', editing: true },
+    draft: { ...params.draft, amount: '9.1', editing: true },
   }).kind).toBe('reduce');
   expect(() => resolvePerpsDraft({ ...params, draft: { ...params.draft, editing: true } })).toThrow(
     'PerpsPositionChanged',
   );
 });
 test.each([
-  { marginUsed: '120', unrealizedPnl: '20', amount: '5', accepted: true },
-  { marginUsed: '80', unrealizedPnl: '-20', amount: '25', accepted: false },
+  { marginUsed: '120', unrealizedPnl: '20', amount: '9', accepted: true },
+  { marginUsed: '80', unrealizedPnl: '-20', amount: '12', accepted: false },
   // Hyperliquid reports a short's rawUsd as its margin plus its position value, which is not margin to spare.
-  { marginUsed: '80', unrealizedPnl: '-20', szi: '-0.01', rawUsd: '1080', amount: '25', accepted: false },
+  { marginUsed: '80', unrealizedPnl: '-20', szi: '-0.01', rawUsd: '1080', amount: '12', accepted: false },
 ])('minimum margin uses the backend balance independently of invested collateral: %j', (values) => {
   const leverage = { ...raw.leverage, rawUsd: values.rawUsd };
   const position = normalizePerpsPosition('a', asset, {
@@ -857,7 +1076,7 @@ test('short reductions buy back only the reviewed delta and keep the margin mode
   const quote = resolvePerpsDraft({ ...params, position, draft: { ...params.draft, amount: '75', editing: true } });
   expect(quote.side).toBe('short');
   const build = { marketReferencePrice: '100000', action: {
-    orders: [{ a: 0, b: true, r: true, s: '0.00249', p: '100500', t: { limit: { tif: 'Ioc' } } }],
+    orders: [{ a: 0, b: true, r: true, s: '0.0025', p: '100500', t: { limit: { tif: 'Ioc' } } }],
   } };
   expect(() => validatePerpsReviewedBuild(quote, asset, build)).not.toThrow();
   expect(() => validatePerpsReviewedBuild(quote, asset, {
@@ -1009,14 +1228,14 @@ describe('reviewed slippage', () => {
   });
 });
 
-test('an increase or a reduction that clears the $10 order keeps its amount', () => {
+test('an increase or a reduction that clears the $10 order passes', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   const increase = resolvePerpsDraft({ ...params, position,
     draft: { ...params.draft, editing: true, amount: '101' } });
   const reduce = resolvePerpsDraft({ ...params, position,
     draft: { ...params.draft, editing: true, amount: '98.8' } });
   expect(increase.modify).toMatchObject({ depositAmount: '1.2', reduceOnly: false });
-  expect(reduce.modify).toMatchObject({ depositAmount: '1.2', reduceOnly: true });
+  expect(reduce.modify).toMatchObject({ depositAmount: '1.32', size: '0.00012', reduceOnly: true });
   expect(() => validatePerpsReviewedBuild(reduce, asset, {
     marketReferencePrice: '100010', action: {
       orders: [{ a: 0, b: false, r: true, s: '0.00012', p: '95010', t: { limit: { tif: 'Ioc' } } }],
@@ -1344,9 +1563,9 @@ describe('balance funding', () => {
 
 test('a reduction rounded up to the whole position is refused', () => {
   const quote = {
-    kind: 'reduce', side: 'long', leverage: 2, previousSize: '0.00021', modify: { depositAmount: 10 },
+    kind: 'reduce', side: 'long', leverage: 2, previousSize: '0.00021', orderSize: '0.0002',
   } as ApiPerpsQuote;
-  const market = { ...asset, szDecimals: 5, context: { ...asset.context, midPx: '99990', markPx: '99990' } };
-  expect(() => validatePerpsOrderSize(quote, market, '0.0002')).not.toThrow();
-  expect(() => validatePerpsOrderSize(quote, market, '0.00021')).toThrow('PerpsReviewChanged');
+  expect(() => validatePerpsOrderSize(quote, asset, '0.0002')).not.toThrow();
+  expect(() => validatePerpsOrderSize({ ...quote, orderSize: '0.00021' }, asset, '0.00021'))
+    .toThrow('PerpsReviewChanged');
 });

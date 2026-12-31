@@ -247,7 +247,7 @@ export function readActivityLeverage(
 
 // The history keeps the size as the backend writes it, and the SDK writes the size of the position on its own, so the
 // same size may come as `0.20` and `0.2`
-function isPositionSizeEqual(positionSize: string, fillSize?: string) {
+export function isPositionSizeEqual(positionSize: string, fillSize?: string) {
   return isPerpsNumber(fillSize) && Big(fillSize).abs().eq(positionSize);
 }
 

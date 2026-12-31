@@ -27,6 +27,7 @@ import {
   hasPerpsAmount,
   isPerpsAmountEqual,
   isPerpsNumber,
+  isPerpsTradeReducing,
   isRetryablePerpsPreviewError,
   PERPS_AMOUNT_DECIMALS,
 } from '../../../global/helpers/perps';
@@ -175,7 +176,7 @@ function TradeForm({
   const [isPickerOpen, openPicker, closePicker] = useFlag();
 
   const {
-    kind, side, amount, leverage, preview, fundingError, isPreparing, isPreviewLoading, isFundingLoading,
+    kind, side, amount, leverage, preview, isPreparing, isPreviewLoading,
   } = trade;
   const isMargin = kind === 'margin';
   const isEdit = kind === 'edit' || isMargin;
@@ -188,7 +189,10 @@ function TradeForm({
   const isValidAmount = isPerpsNumber(amount);
   const hasAmount = isValidAmount && hasPerpsAmount(amount);
   // A lower target hides the picker even before the estimate determines the proceeds.
-  const isReducing = isAmountChanged && isValidAmount && Big(amount).lt(trade.currentAmount!);
+  const isReducing = isPerpsTradeReducing(trade);
+  // A wallet balance that cannot be read must not keep the user in a position
+  const fundingError = isReducing ? undefined : trade.fundingError;
+  const isFundingLoading = !isReducing && trade.isFundingLoading;
   const depositAsset = trade.depositTokenId && !isReducing
     ? depositAssets?.find((item) => item.tokenId === trade.depositTokenId)
     : undefined;

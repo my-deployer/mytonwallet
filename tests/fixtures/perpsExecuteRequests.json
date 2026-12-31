@@ -245,7 +245,7 @@
         "chain": "hyperliquid",
         "address": "0x123",
         "asset": "hyperliquid:hl:BTC",
-        "depositAmount": "5",
+        "size": "0.0005",
         "reduceOnly": true,
         "slippage": 0.045
       }
